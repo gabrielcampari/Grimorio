@@ -1,3 +1,4 @@
+import { previewImport, saveImport } from './import-routes.js';
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -61,7 +62,7 @@ export async function createRequestHandler(options = {}) {
       const url = new URL(req.url, 'http://localhost');
       if (!url.pathname.startsWith('/api/')) {
         if (!['GET', 'HEAD'].includes(req.method)) return send(405, { error: 'Método não permitido.' });
-        const names = { '/': 'index.html', '/app.js': 'app.js', '/styles.css': 'styles.css', '/sw.js': 'sw.js', '/manifest.webmanifest': 'manifest.webmanifest', '/icon.svg': 'icon.svg', '/icon-180.png': 'icon-180.png', '/icon-192.png': 'icon-192.png', '/icon-512.png': 'icon-512.png' };
+        const names = { '/': 'index.html', '/app.js': 'app.js', '/list-transfer.js': 'list-transfer.js', '/styles.css': 'styles.css', '/sw.js': 'sw.js', '/manifest.webmanifest': 'manifest.webmanifest', '/icon.svg': 'icon.svg', '/icon-180.png': 'icon-180.png', '/icon-192.png': 'icon-192.png', '/icon-512.png': 'icon-512.png' };
         const name = names[url.pathname];
         if (!name) return send(404, { error: 'Página não encontrada.' });
         const mime = { html: 'text/html', js: 'text/javascript', css: 'text/css', webmanifest: 'application/manifest+json', svg: 'image/svg+xml', png: 'image/png' };
@@ -74,19 +75,20 @@ export async function createRequestHandler(options = {}) {
         if (origin && new URL(origin).host !== req.headers.host) fail(403, 'Origem não permitida.');
         if (!req.headers['content-type']?.startsWith('application/json')) fail(415, 'Envie dados JSON.');
       }
+      const bodyLimit = ['/api/import', '/api/import/preview'].includes(url.pathname) ? 1200000 : 40000;
       let body = {};
       if (['POST', 'PATCH', 'PUT'].includes(req.method)) {
         if (req.body !== undefined) {
           if (Buffer.isBuffer(req.body) || typeof req.body === 'string') {
-            if (Buffer.byteLength(req.body) > 40000) fail(413, 'Dados muito grandes.');
+            if (Buffer.byteLength(req.body) > bodyLimit) fail(413, 'Dados muito grandes.');
             try { body = JSON.parse(req.body.toString() || '{}'); } catch { fail(400, 'JSON inválido.'); }
           } else {
-            if (Buffer.byteLength(JSON.stringify(req.body)) > 40000) fail(413, 'Dados muito grandes.');
+            if (Buffer.byteLength(JSON.stringify(req.body)) > bodyLimit) fail(413, 'Dados muito grandes.');
             body = req.body;
           }
         } else {
           const chunks = []; let size = 0;
-          for await (const chunk of req) { size += chunk.length; if (size > 40000) fail(413, 'Dados muito grandes.'); chunks.push(chunk); }
+          for await (const chunk of req) { size += chunk.length; if (size > bodyLimit) fail(413, 'Dados muito grandes.'); chunks.push(chunk); }
           try { body = JSON.parse(Buffer.concat(chunks).toString() || '{}'); } catch { fail(400, 'JSON inválido.'); }
         }
         if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'Dados inválidos.');
@@ -138,6 +140,8 @@ export async function createRequestHandler(options = {}) {
         await store.mutate(db => { db.sessions = db.sessions.filter(s => s.token !== hash(token)); });
         cookie('', 0); return send(200, { ok: true });
       }
+      if (url.pathname === '/api/import/preview' && req.method === 'POST') return send(200, previewImport(body));
+      if (url.pathname === '/api/import' && req.method === 'POST') return send(201, await saveImport(store, user.id, body));
       if (url.pathname === '/api/cards' && req.method === 'GET') {
         const q = str(url.searchParams.get('q'), 160);
         if (q.length < 2) fail(400, 'Digite pelo menos dois caracteres.');
@@ -211,7 +215,7 @@ export async function createRequestHandler(options = {}) {
         const name = str(body.name), game = str(body.game, 40), list = body.list;
         if (!name || !['Magic', 'Pokémon', 'Yu-Gi-Oh!', 'Outros'].includes(game) || !['buy', 'wish', 'collection'].includes(list) || !positive(body.quantity)) fail(400, 'Confira nome, jogo, lista e quantidade.');
         if (body.target !== null && body.target !== undefined && (!Number.isFinite(body.target) || body.target < 0 || body.target > 1000000)) fail(400, 'Preço alvo inválido.');
-        const entry = { id: randomUUID(), userId: user.id, name, game, list, quantity: body.quantity, set: str(body.set), language: str(body.language, 30) || 'Qualquer', condition: str(body.condition, 30) || 'NM', finish: body.finish === 'Foil' ? 'Foil' : 'Normal', target: body.target ?? null, priority: ['high', 'normal', 'low'].includes(body.priority) ? body.priority : 'normal', notes: str(body.notes, 500), image: typeof body.image === 'string' && /^https:\/\/cards\.scryfall\.io\//.test(body.image) ? body.image : '', folderId: null, catalogId: str(body.catalogId, 50), createdAt: new Date().toISOString() };
+        const entry = { id: randomUUID(), userId: user.id, name, game, list, quantity: body.quantity, set: str(body.set), language: str(body.language, 30) || 'Qualquer', condition: str(body.condition, 30) || 'NM', finish: ['Foil', 'Foil gravado'].includes(body.finish) ? body.finish : 'Normal', target: body.target ?? null, priority: ['high', 'normal', 'low'].includes(body.priority) ? body.priority : 'normal', notes: str(body.notes, 500), image: typeof body.image === 'string' && /^https:\/\/cards\.scryfall\.io\//.test(body.image) ? body.image : '', folderId: null, catalogId: str(body.catalogId, 50), createdAt: new Date().toISOString() };
         await store.mutate(db => {
           if (body.folderId !== undefined && body.folderId !== null && body.folderId !== '') {
             if (typeof body.folderId !== 'string' || !(db.folders || []).some(f => f.id === body.folderId && f.userId === user.id && f.list === list)) fail(404, 'Pasta não encontrada.');

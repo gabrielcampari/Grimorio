@@ -1574,3 +1574,31 @@ html,dialog{scrollbar-gutter:stable}
 .deck-actions { flex-wrap: wrap; gap: 10px; }
 #copy-form { display: grid; gap: 16px; }
 #copy-form [hidden] { display: none; }
+
+.transfer-form { display:grid; gap:18px; min-width:0; }
+.transfer-form label,.transfer-form .form-grid { min-width:0; }
+.transfer-form textarea { width:100%; resize:vertical; min-height:150px; font:14px/1.6 ui-monospace,monospace; }
+.transfer-form input[type=file] { width:100%; padding:12px; font-size:14px; }
+.transfer-form [hidden] { display:none; }
+.transfer-help { border:1px solid var(--border); padding:12px; border-radius:8px; font-size:13px; }
+.transfer-summary { display:flex; flex-wrap:wrap; justify-content:space-between; gap:12px; padding:15px 0; color:var(--lime); }
+.import-card-list { max-height:320px; overflow:auto; border-block:1px solid #34402e; }
+.import-card { display:grid; grid-template-columns:36px minmax(0,1fr) auto; gap:10px; padding:12px 4px; border-bottom:1px solid #2a342a; align-items:start; }
+.import-card b,.import-card small,.import-errors small { display:block; overflow-wrap:anywhere; }
+.import-card small { color:var(--muted); line-height:1.6; font-size:12px; }
+.import-quantity { color:var(--lime); }
+.import-errors { padding:12px; border:1px solid #845f47; border-radius:8px; margin:14px 0; font-size:13px; }
+.import-errors small { color:var(--muted); }
+.transfer-check { display:flex; align-items:flex-start; gap:10px; line-height:1.5; }
+.transfer-check input { width:20px; height:20px; min-width:20px; margin:0; accent-color:var(--lime); }
+.transfer-actions { margin-top:0; }
+@media(max-width:600px) {
+ .topbar > div { gap:12px; flex-wrap:wrap; }
+ .transfer-form .form-grid { grid-template-columns:minmax(0,1fr); gap:14px; }
+ .transfer-form .span-2 { grid-column:auto; }
+ .transfer-actions { flex-direction:column; }
+ .transfer-actions button { width:100%; min-height:44px; }
+ .transfer-form select,.transfer-form input,.transfer-form textarea { font-size:16px; }
+ .import-card { grid-template-columns:30px minmax(0,1fr); }
+ .import-card > small { grid-column:2; }
+}
