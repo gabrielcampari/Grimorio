@@ -1,6 +1,6 @@
 # Publicar o Grimório na Vercel
 
-O projeto usa frontend estático em `public/` e uma função Node em `api/[...path].js`. A API mantém as mesmas rotas, como `/api/register`, `/api/data` e `/api/folders`. A publicação depende de configurar um banco Neon; sem ele, a API retorna erro em vez de salvar contas em arquivos temporários.
+O projeto usa frontend estático em `public/` e uma função Node em `api/index.js`. A API mantém as mesmas rotas, como `/api/register`, `/api/data` e `/api/folders`. A publicação depende de configurar um banco Neon; sem ele, a API retorna erro em vez de salvar contas em arquivos temporários.
 
 ## Configuração inicial
 

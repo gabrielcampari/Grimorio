@@ -1,8 +1,23 @@
 import { createRequestHandler } from '../server/index.js';
 
+export function restoreApiPath(req) {
+  const url = new URL(req.url, 'http://localhost');
+  const route = req.query?.__route ?? url.searchParams.get('__route');
+  if (route !== null && route !== undefined) {
+    url.searchParams.delete('__route');
+    for (const [key, value] of Object.entries(req.query || {})) {
+      if (key === '__route' || url.searchParams.has(key)) continue;
+      for (const item of Array.isArray(value) ? value : [value]) url.searchParams.append(key, String(item));
+    }
+    const path = (Array.isArray(route) ? route.join('/') : String(route)).replace(/^\/+/, '');
+    req.url = '/api/' + path + (url.searchParams.size ? '?' + url.searchParams.toString() : '');
+  }
+}
+
 let initialized;
 export default async function handler(req, res) {
   try {
+    restoreApiPath(req);
     if (!initialized) {
       initialized = createRequestHandler({ hosted: true, secure: true });
       initialized.catch(() => { initialized = undefined; });
