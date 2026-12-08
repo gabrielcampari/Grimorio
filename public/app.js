@@ -10,7 +10,7 @@ const toast = message => { $('#toast').textContent = message; $('#toast').classL
 async function api(url, method = 'GET', data, signal) {
   const response = await fetch(url, { method, signal, credentials: 'same-origin', headers: method === 'GET' ? {} : { 'Content-Type': 'application/json' }, ...(data === undefined ? {} : { body: JSON.stringify(data) }) });
   const json = await response.json();
-  if (!response.ok) { if (response.status === 401 && user) { sessionStorage.removeItem('grimorio-offline'); user = null; auth(); } throw new Error(json.error); }
+  if (!response.ok) { if (response.status === 401 && user) { sessionStorage.removeItem('grimorio-offline'); user = null; auth(); } throw Object.assign(new Error(json.error || 'Não foi possível concluir a solicitação.'), { status: response.status }); }
   return json;
 }
 function snapshot() { sessionStorage.setItem('grimorio-offline', JSON.stringify({ user, entries, offers, folders, at: new Date().toISOString() })); }
@@ -255,7 +255,7 @@ window.addEventListener('online', () => { if (user) refresh().catch(e => toast(e
 window.addEventListener('offline', () => { if (user) { offline = true; render(); } });
 async function boot() {
   try { ({ user } = await api('/api/me')); if (user) await refresh(); else { sessionStorage.removeItem('grimorio-offline'); auth(); } }
-  catch { const saved = sessionStorage.getItem('grimorio-offline'); if (saved) { ({ user, entries, offers, folders = [] } = JSON.parse(saved)); offline = true; render(); } else { auth(); toast('Servidor indisponível. Verifique sua conexão.'); } }
+  catch (error) { const saved = !error.status && sessionStorage.getItem('grimorio-offline'); if (saved) { ({ user, entries, offers, folders = [] } = JSON.parse(saved)); offline = true; render(); } else { auth(); const message = error.status ? error.message : 'Não foi possível conectar ao Grimório. Tente novamente em instantes.'; $('#auth-error').textContent = message; toast(message); } }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 }
 boot();
