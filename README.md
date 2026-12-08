@@ -56,3 +56,9 @@ Em um futuro ambiente HTTPS: no Android, use “Instalar app” no navegador; no
 Desenvolvimento local, com um único processo Node e persistência JSON com fila de escrita e substituição atômica. Faça backup privado de `data/db.json`: contém contas, hashes de senha, sessões e listas. Não execute múltiplas instâncias contra o mesmo arquivo. Para publicação e uso amplo: migrar para banco transacional, configurar HTTPS, recuperação/verificação de e-mail e políticas de backup. Não existe recuperação de senha nesta versão.
 
 Os testes cobrem autenticação, separação de dados, validação de ofertas, compras parciais, concorrência de compras e persistência após reinício. As chamadas externas e a instalação no celular dependem da rede e do navegador e não são cobertas pelos testes automatizados.
+
+## Pastas por deck
+
+Crie pastas como Krenko ou Commander em qualquer aba. As pastas pertencem à sua conta e são compartilhadas entre compras, wishlist, coleção e modo evento; o filtro escolhido acompanha a navegação. Cada registro de carta pertence a uma pasta ou a Sem pasta. Escolha a pasta ao adicionar ou nos detalhes da carta. Ao comprar uma cópia, a coleção mantém sua pasta, sem misturar cópias de decks diferentes. Excluir uma pasta mantém as cartas e ofertas, mantendo-as em Todas as cartas. A exportação JSON e a leitura offline da sessão incluem as pastas.
+
+A opção Pastas abre uma galeria de decks com banners; Todas as cartas mantém também os registros não atribuídos a decks. Em Nova pasta ou Editar pasta / banner, busque uma carta no catálogo Magic ou escolha uma imagem das suas listas. O banner é salvo com a pasta, não adiciona cartas à lista e permanece mesmo se a carta original for removida. Você pode remover ou trocar a capa a qualquer momento.

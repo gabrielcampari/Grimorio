@@ -12,6 +12,14 @@ const fail = (status, message) => { throw Object.assign(new Error(message), { st
 const str = (v, max = 200) => typeof v === 'string' ? v.trim().slice(0, max) : '';
 const positive = (v, max = 9999) => Number.isInteger(v) && v > 0 && v <= max;
 const validURL = v => { try { return ['https:', 'http:'].includes(new URL(v).protocol); } catch { return false; } };
+function validateBanner(value) {
+  if (value === null) return null;
+  if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.name !== 'string' || !value.name.trim() || value.name.trim().length > 200 || typeof value.image !== 'string' || value.image.length > 2000) fail(400, 'Escolha uma carta válida para o banner.');
+  let url;
+  try { url = new URL(value.image); } catch { fail(400, 'Imagem de banner inválida.'); }
+  if (url.protocol !== 'https:' || url.hostname !== 'cards.scryfall.io' || url.username || url.password || url.port) fail(400, 'Escolha uma imagem do catálogo Scryfall.');
+  return { name: value.name.trim(), image: url.href, catalogId: str(value.catalogId, 50) };
+}
 const cache = new Map();
 let lastLookup = 0;
 let lookupQueue = Promise.resolve();
@@ -27,7 +35,7 @@ async function searchCards(query) {
     if (response.status === 404) return [];
     if (!response.ok) fail(502, 'O catálogo está indisponível. Tente novamente mais tarde ou adicione manualmente.');
     const data = await response.json();
-    const cards = data.data.slice(0, 24).map(c => ({ catalogId: c.id, name: c.printed_name || c.name, game: 'Magic', set: `${c.set_name} · ${c.collector_number}`, language: c.lang, image: c.image_uris?.normal || c.card_faces?.[0]?.image_uris?.normal || '', reference: { usd: c.prices.usd, eur: c.prices.eur, source: 'Scryfall', url: c.scryfall_uri, checkedAt: new Date().toISOString() } }));
+    const cards = data.data.slice(0, 24).map(c => ({ catalogId: c.id, bannerImage: c.image_uris?.art_crop || c.card_faces?.[0]?.image_uris?.art_crop || '', name: c.printed_name || c.name, game: 'Magic', set: `${c.set_name} · ${c.collector_number}`, language: c.lang, image: c.image_uris?.normal || c.card_faces?.[0]?.image_uris?.normal || '', reference: { usd: c.prices.usd, eur: c.prices.eur, source: 'Scryfall', url: c.scryfall_uri, checkedAt: new Date().toISOString() } }));
     if (cache.size > 200) cache.delete(cache.keys().next().value);
     cache.set(query, { at: Date.now(), cards });
     return cards;
@@ -112,13 +120,53 @@ export async function createApp({ dataFile = process.env.DATA_FILE || fileURLToP
         if (q.length < 2) fail(400, 'Digite pelo menos dois caracteres.');
         return send(200, { cards: await searchCards(q) });
       }
-      if (url.pathname === '/api/data' && req.method === 'GET') return send(200, { entries: state.entries.filter(e => e.userId === user.id), offers: state.offers.filter(o => o.userId === user.id) });
+      if (url.pathname === '/api/folders' && req.method === 'POST') {
+        const name = typeof body.name === 'string' ? body.name.trim() : '';
+        if (!name || name.length > 80) fail(400, 'Informe um nome de pasta com até 80 caracteres.');
+        const folder = { id: randomUUID(), userId: user.id, name, banner: body.banner === undefined ? null : validateBanner(body.banner), createdAt: new Date().toISOString() };
+        await store.mutate(db => {
+          db.folders ||= [];
+          if (db.folders.some(f => f.userId === user.id && f.name.toLocaleLowerCase('pt-BR') === name.toLocaleLowerCase('pt-BR'))) fail(409, 'Você já tem uma pasta com esse nome.');
+          db.folders.push(folder);
+        });
+        return send(201, { folder });
+      }
+      const folderMatch = url.pathname.match(/^\/api\/folders\/([^/]+)$/);
+      if (folderMatch && ['PATCH', 'DELETE'].includes(req.method)) {
+        await store.mutate(db => {
+          db.folders ||= [];
+          const folder = db.folders.find(f => f.id === folderMatch[1] && f.userId === user.id);
+          if (!folder) fail(404, 'Pasta não encontrada.');
+          if (req.method === 'DELETE') {
+            db.folders = db.folders.filter(f => f.id !== folder.id);
+            for (const entry of db.entries) if (entry.userId === user.id && entry.folderId === folder.id) entry.folderId = null;
+          } else {
+            if (!Object.hasOwn(body, 'name') && !Object.hasOwn(body, 'banner')) fail(400, 'Informe o nome ou o banner da pasta.');
+            if (Object.hasOwn(body, 'name')) {
+              const name = typeof body.name === 'string' ? body.name.trim() : '';
+              if (!name || name.length > 80) fail(400, 'Informe um nome de pasta com até 80 caracteres.');
+              if (db.folders.some(f => f.id !== folder.id && f.userId === user.id && f.name.toLocaleLowerCase('pt-BR') === name.toLocaleLowerCase('pt-BR'))) fail(409, 'Você já tem uma pasta com esse nome.');
+              folder.name = name;
+            }
+            if (Object.hasOwn(body, 'banner')) folder.banner = validateBanner(body.banner);
+          }
+        });
+        return send(200, { ok: true });
+      }
+
+      if (url.pathname === '/api/data' && req.method === 'GET') return send(200, { entries: state.entries.filter(e => e.userId === user.id), offers: state.offers.filter(o => o.userId === user.id), folders: (state.folders || []).filter(f => f.userId === user.id) });
       if (url.pathname === '/api/entries' && req.method === 'POST') {
         const name = str(body.name), game = str(body.game, 40), list = body.list;
         if (!name || !['Magic', 'Pokémon', 'Yu-Gi-Oh!', 'Outros'].includes(game) || !['buy', 'wish', 'collection'].includes(list) || !positive(body.quantity)) fail(400, 'Confira nome, jogo, lista e quantidade.');
         if (body.target !== null && body.target !== undefined && (!Number.isFinite(body.target) || body.target < 0 || body.target > 1000000)) fail(400, 'Preço alvo inválido.');
-        const entry = { id: randomUUID(), userId: user.id, name, game, list, quantity: body.quantity, set: str(body.set), language: str(body.language, 30) || 'Qualquer', condition: str(body.condition, 30) || 'NM', finish: body.finish === 'Foil' ? 'Foil' : 'Normal', target: body.target ?? null, priority: ['high', 'normal', 'low'].includes(body.priority) ? body.priority : 'normal', notes: str(body.notes, 500), image: typeof body.image === 'string' && /^https:\/\/cards\.scryfall\.io\//.test(body.image) ? body.image : '', catalogId: str(body.catalogId, 50), createdAt: new Date().toISOString() };
-        await store.mutate(db => db.entries.push(entry)); return send(201, { entry });
+        const entry = { id: randomUUID(), userId: user.id, name, game, list, quantity: body.quantity, set: str(body.set), language: str(body.language, 30) || 'Qualquer', condition: str(body.condition, 30) || 'NM', finish: body.finish === 'Foil' ? 'Foil' : 'Normal', target: body.target ?? null, priority: ['high', 'normal', 'low'].includes(body.priority) ? body.priority : 'normal', notes: str(body.notes, 500), image: typeof body.image === 'string' && /^https:\/\/cards\.scryfall\.io\//.test(body.image) ? body.image : '', folderId: null, catalogId: str(body.catalogId, 50), createdAt: new Date().toISOString() };
+        await store.mutate(db => {
+          if (body.folderId !== undefined && body.folderId !== null && body.folderId !== '') {
+            if (typeof body.folderId !== 'string' || !(db.folders || []).some(f => f.id === body.folderId && f.userId === user.id)) fail(404, 'Pasta não encontrada.');
+            entry.folderId = body.folderId;
+          }
+          db.entries.push(entry);
+        }); return send(201, { entry });
       }
       const match = url.pathname.match(/^\/api\/entries\/([^/]+)(?:\/(buy|offers))?$/);
       if (match) {
@@ -137,7 +185,7 @@ export async function createApp({ dataFile = process.env.DATA_FILE || fileURLToP
             if (current.list === 'collection') fail(400, 'Esta carta já está na coleção.');
             const quantity = body.quantity ?? 1;
             if (!positive(quantity) || quantity > current.quantity) fail(400, 'Quantidade inválida.');
-            const owned = db.entries.find(e => e.userId === user.id && e.list === 'collection' && e.name === current.name && e.game === current.game && e.set === current.set && e.finish === current.finish && e.condition === current.condition && e.language === current.language);
+            const owned = db.entries.find(e => e.userId === user.id && e.list === 'collection' && (e.folderId || null) === (current.folderId || null) && e.name === current.name && e.game === current.game && e.set === current.set && e.finish === current.finish && e.condition === current.condition && e.language === current.language);
             if (owned) owned.quantity += quantity;
             else db.entries.push({ ...current, id: randomUUID(), list: 'collection', quantity });
             current.quantity -= quantity;
@@ -145,8 +193,19 @@ export async function createApp({ dataFile = process.env.DATA_FILE || fileURLToP
           }); return send(200, { ok: true });
         }
         if (!action && req.method === 'PATCH') {
-          if (!['buy', 'wish', 'collection'].includes(body.list)) fail(400, 'Lista inválida.');
-          await store.mutate(db => { db.entries.find(e => e.id === id && e.userId === user.id).list = body.list; }); return send(200, { ok: true });
+          const hasList = Object.hasOwn(body, 'list'), hasFolder = Object.hasOwn(body, 'folderId');
+          if (!hasList && !hasFolder) fail(400, 'Informe a lista ou a pasta a alterar.');
+          if (hasList && !['buy', 'wish', 'collection'].includes(body.list)) fail(400, 'Lista inválida.');
+          await store.mutate(db => {
+            const current = db.entries.find(e => e.id === id && e.userId === user.id);
+            if (!current) fail(404, 'Carta não encontrada.');
+            if (hasFolder) {
+              const folderId = body.folderId === '' || body.folderId === null ? null : body.folderId;
+              if (folderId !== null && (typeof folderId !== 'string' || !(db.folders || []).some(f => f.id === folderId && f.userId === user.id))) fail(404, 'Pasta não encontrada.');
+              current.folderId = folderId;
+            }
+            if (hasList) current.list = body.list;
+          }); return send(200, { ok: true });
         }
         if (!action && req.method === 'DELETE') {
           await store.mutate(db => { db.entries = db.entries.filter(e => e.id !== id); db.offers = db.offers.filter(o => o.entryId !== id); }); return send(200, { ok: true });
