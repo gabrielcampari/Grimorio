@@ -37,5 +37,12 @@
       "source": "/api/:path*",
       "destination": "/api/index?__route=:path*"
     }
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "main": false,
+      "dev": false,
+      "production": true
+    }
+  }
 }

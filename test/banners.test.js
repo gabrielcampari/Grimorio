@@ -31,7 +31,7 @@ test('banners de pastas: validação, isolamento, persistência e remoção inde
   }
   assert.equal((await call(`/api/folders/${id}`, 'PATCH', { banner: { image: banner.image } }, a)).status, 400);
   assert.equal((await call('/api/data', 'GET', undefined, a)).body.folders[0].name, 'Krenko');
-  const card = await call('/api/entries', 'POST', { name: banner.name, game: 'Magic', list: 'collection', quantity: 1, image: banner.image, folderId: id }, a);
+  const card = await call('/api/entries', 'POST', { name: banner.name, game: 'Magic', list: 'buy', quantity: 1, image: banner.image, folderId: id }, a);
   await call(`/api/entries/${card.body.entry.id}`, 'DELETE', undefined, a);
   assert.deepEqual((await call('/api/data', 'GET', undefined, a)).body.folders[0].banner, banner);
   assert.equal((await call(`/api/folders/${id}`, 'PATCH', { name: 'Krenko Commander' }, a)).status, 200);

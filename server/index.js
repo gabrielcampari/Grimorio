@@ -146,13 +146,42 @@ export async function createRequestHandler(options = {}) {
       if (url.pathname === '/api/folders' && req.method === 'POST') {
         const name = typeof body.name === 'string' ? body.name.trim() : '';
         if (!name || name.length > 80) fail(400, 'Informe um nome de pasta com até 80 caracteres.');
-        const folder = { id: randomUUID(), userId: user.id, name, banner: body.banner === undefined ? null : validateBanner(body.banner), createdAt: new Date().toISOString() };
+        const folder = { id: randomUUID(), userId: user.id, name, list: body.list ?? 'buy', banner: body.banner === undefined ? null : validateBanner(body.banner), createdAt: new Date().toISOString() };
         await store.mutate(db => {
           db.folders ||= [];
-          if (db.folders.some(f => f.userId === user.id && f.name.toLocaleLowerCase('pt-BR') === name.toLocaleLowerCase('pt-BR'))) fail(409, 'Você já tem uma pasta com esse nome.');
+          if (db.folders.some(f => f.userId === user.id && f.list === folder.list && f.name.toLocaleLowerCase('pt-BR') === name.toLocaleLowerCase('pt-BR'))) fail(409, 'Você já tem uma pasta com esse nome.');
+          if (!['buy', 'wish', 'collection'].includes(folder.list)) fail(400, 'Lista inválida.');
           db.folders.push(folder);
         });
         return send(201, { folder });
+      }
+      const copyMatch = url.pathname.match(/^\/api\/(entries|folders)\/([^/]+)\/copy$/);
+      if (copyMatch && req.method === 'POST') {
+        await store.mutate(db => {
+          const source = db[copyMatch[1]].find(item => item.id === copyMatch[2] && item.userId === user.id);
+          if (!source) fail(404, 'Item não encontrado.');
+          const list = body.list;
+          if (!['buy', 'wish', 'collection'].includes(list) || list === source.list) fail(400, 'Escolha outra lista.');
+          const cards = copyMatch[1] === 'folders' ? db.entries.filter(e => e.userId === user.id && e.folderId === source.id) : [source];
+          if (!cards.length) fail(400, 'Esta pasta ainda não tem cartas.');
+          if (copyMatch[1] === 'entries' && (!positive(body.quantity) || body.quantity > source.quantity)) fail(400, 'Quantidade inválida.');
+          let folderId = body.folderId || null;
+          if (body.newFolderName !== undefined) {
+            const name = typeof body.newFolderName === 'string' ? body.newFolderName.trim() : '';
+            if (!name || name.length > 80) fail(400, 'Informe um nome de pasta com até 80 caracteres.');
+            if (db.folders.some(f => f.userId === user.id && f.list === list && f.name.toLocaleLowerCase('pt-BR') === name.toLocaleLowerCase('pt-BR'))) fail(409, 'Já existe uma pasta com esse nome nesta lista.');
+            const origin = copyMatch[1] === 'folders' ? source : db.folders.find(f => f.id === source.folderId);
+            folderId = randomUUID();
+            db.folders.push({ id: folderId, userId: user.id, list, name, banner: origin?.banner || null, createdAt: new Date().toISOString() });
+          } else if (folderId && !db.folders.some(f => f.id === folderId && f.userId === user.id && f.list === list)) fail(404, 'Pasta não encontrada nesta lista.');
+          for (const card of cards) {
+            const quantity = copyMatch[1] === 'folders' ? card.quantity : body.quantity;
+            const copy = { ...card, id: randomUUID(), list, folderId, quantity, createdAt: new Date().toISOString() };
+            db.entries.push(copy);
+            for (const offer of db.offers.filter(o => o.entryId === card.id && o.userId === user.id)) db.offers.push({ ...offer, id: randomUUID(), entryId: copy.id });
+          }
+        });
+        return send(201, { ok: true });
       }
       const folderMatch = url.pathname.match(/^\/api\/folders\/([^/]+)$/);
       if (folderMatch && ['PATCH', 'DELETE'].includes(req.method)) {
@@ -168,7 +197,7 @@ export async function createRequestHandler(options = {}) {
             if (Object.hasOwn(body, 'name')) {
               const name = typeof body.name === 'string' ? body.name.trim() : '';
               if (!name || name.length > 80) fail(400, 'Informe um nome de pasta com até 80 caracteres.');
-              if (db.folders.some(f => f.id !== folder.id && f.userId === user.id && f.name.toLocaleLowerCase('pt-BR') === name.toLocaleLowerCase('pt-BR'))) fail(409, 'Você já tem uma pasta com esse nome.');
+              if (db.folders.some(f => f.id !== folder.id && f.userId === user.id && f.list === folder.list && f.name.toLocaleLowerCase('pt-BR') === name.toLocaleLowerCase('pt-BR'))) fail(409, 'Você já tem uma pasta com esse nome.');
               folder.name = name;
             }
             if (Object.hasOwn(body, 'banner')) folder.banner = validateBanner(body.banner);
@@ -185,7 +214,7 @@ export async function createRequestHandler(options = {}) {
         const entry = { id: randomUUID(), userId: user.id, name, game, list, quantity: body.quantity, set: str(body.set), language: str(body.language, 30) || 'Qualquer', condition: str(body.condition, 30) || 'NM', finish: body.finish === 'Foil' ? 'Foil' : 'Normal', target: body.target ?? null, priority: ['high', 'normal', 'low'].includes(body.priority) ? body.priority : 'normal', notes: str(body.notes, 500), image: typeof body.image === 'string' && /^https:\/\/cards\.scryfall\.io\//.test(body.image) ? body.image : '', folderId: null, catalogId: str(body.catalogId, 50), createdAt: new Date().toISOString() };
         await store.mutate(db => {
           if (body.folderId !== undefined && body.folderId !== null && body.folderId !== '') {
-            if (typeof body.folderId !== 'string' || !(db.folders || []).some(f => f.id === body.folderId && f.userId === user.id)) fail(404, 'Pasta não encontrada.');
+            if (typeof body.folderId !== 'string' || !(db.folders || []).some(f => f.id === body.folderId && f.userId === user.id && f.list === list)) fail(404, 'Pasta não encontrada.');
             entry.folderId = body.folderId;
           }
           db.entries.push(entry);
@@ -208,9 +237,9 @@ export async function createRequestHandler(options = {}) {
             if (current.list === 'collection') fail(400, 'Esta carta já está na coleção.');
             const quantity = body.quantity ?? 1;
             if (!positive(quantity) || quantity > current.quantity) fail(400, 'Quantidade inválida.');
-            const owned = db.entries.find(e => e.userId === user.id && e.list === 'collection' && (e.folderId || null) === (current.folderId || null) && e.name === current.name && e.game === current.game && e.set === current.set && e.finish === current.finish && e.condition === current.condition && e.language === current.language);
+            const owned = db.entries.find(e => e.userId === user.id && e.list === 'collection' && (e.folderId || null) === null && e.name === current.name && e.game === current.game && e.set === current.set && e.finish === current.finish && e.condition === current.condition && e.language === current.language);
             if (owned) owned.quantity += quantity;
-            else db.entries.push({ ...current, id: randomUUID(), list: 'collection', quantity });
+            else db.entries.push({ ...current, id: randomUUID(), list: 'collection', folderId: null, quantity });
             current.quantity -= quantity;
             if (!current.quantity) { db.entries = db.entries.filter(e => e.id !== id); db.offers = db.offers.filter(o => o.entryId !== id); }
           }); return send(200, { ok: true });
@@ -224,10 +253,10 @@ export async function createRequestHandler(options = {}) {
             if (!current) fail(404, 'Carta não encontrada.');
             if (hasFolder) {
               const folderId = body.folderId === '' || body.folderId === null ? null : body.folderId;
-              if (folderId !== null && (typeof folderId !== 'string' || !(db.folders || []).some(f => f.id === folderId && f.userId === user.id))) fail(404, 'Pasta não encontrada.');
+              if (folderId !== null && (typeof folderId !== 'string' || !(db.folders || []).some(f => f.id === folderId && f.userId === user.id && f.list === (hasList ? body.list : current.list)))) fail(404, 'Pasta não encontrada.');
               current.folderId = folderId;
             }
-            if (hasList) current.list = body.list;
+            if (hasList) { if (current.list !== body.list && !hasFolder) current.folderId = null; current.list = body.list; }
           }); return send(200, { ok: true });
         }
         if (!action && req.method === 'DELETE') {

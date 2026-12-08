@@ -1570,3 +1570,7 @@ html,dialog{scrollbar-gutter:stable}
 @media(max-width:800px){.event-mode .content{padding-top:24px}.event-mode .event-banner{padding:12px}.event-card-meta{font-size:.8125rem}.event-card-name h3{font-size:1rem}}
 @media(max-width:540px){.event-grid{gap:9px;padding:0 8px 12px}.event-card{padding:11px 8px}.event-card-meta{align-items:flex-start;gap:5px;font-size:.75rem}.event-quantity{font-size:.9375rem}.event-quantity small{display:block;margin:2px 0 0;font-size:.6875rem}.event-card-name{min-height:84px}.event-card-name h3{font-size:.9375rem}.event-card-name>span{font-size:.75rem}.event-card-tags>span{font-size:.6875rem;padding:3px 4px}.event-card-image{margin-bottom:12px}.event-card-prices dl{grid-template-columns:1fr;gap:5px}.event-card-prices dl>div{display:flex;align-items:baseline;justify-content:space-between;gap:5px}.event-card-prices dt{margin:0}.event-card-prices dd{font-size:.875rem}.event-store{font-size:.8125rem}.event-card-actions button{font-size:.8125rem;padding:10px 4px}.event-card-tags{min-height:44px}}
 @media(max-width:340px){.event-grid{grid-template-columns:1fr}.event-card-image{max-width:240px;align-self:center}.event-card-name{min-height:0}.event-card-tags{min-height:0}.event-card-prices dl{grid-template-columns:repeat(3,minmax(0,1fr))}.event-card-prices dl>div{display:block}}
+
+.deck-actions { flex-wrap: wrap; gap: 10px; }
+#copy-form { display: grid; gap: 16px; }
+#copy-form [hidden] { display: none; }

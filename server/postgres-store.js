@@ -1,3 +1,4 @@
+import { normalizeFolders } from './folders.js';
 export function emptyState() {
   return { users: [], sessions: [], entries: [], offers: [], folders: [], authAttempts: {} };
 }
@@ -11,12 +12,12 @@ export function createPostgresStore(query, { maxRetries = 12 } = {}) {
     return rows[0];
   }
   return {
-    async read() { return structuredClone((await readRecord()).data); },
+    async read() { return normalizeFolders(structuredClone((await readRecord()).data)); },
     async mutate(callback) {
       for (let attempt = 0; attempt < maxRetries; attempt++) {
         const { revision, data } = await readRecord();
         const next = structuredClone(data);
-        next.folders ||= [];
+        normalizeFolders(next);
         const result = callback(next);
         if (result instanceof Promise) throw new Error('A alteração de estado deve ser síncrona.');
         const changed = await query('UPDATE grimorio_state SET data = $1::jsonb, revision = revision + 1 WHERE id = 1 AND revision = $2 RETURNING revision', [JSON.stringify(next), revision]);

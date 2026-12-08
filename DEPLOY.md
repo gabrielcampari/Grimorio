@@ -41,3 +41,22 @@ O Postgres armazena um estado JSON versionado. As escritas usam comparação de 
 Esse modelo atende grupos pequenos. Instalações maiores devem separar usuários, sessões, cartas, ofertas e pastas em tabelas com índices e consultas por usuário. O limite de tentativas de login/cadastro é persistido, com chaves derivadas do IP e do e-mail. A API continua validando a propriedade de cada registro. Recuperação de senha e verificação de e-mail não estão implementadas.
 
 Fontes: [Node na Vercel](https://vercel.com/docs/functions/runtimes/node-js), [armazenamento integrado](https://vercel.com/docs/marketplace-storage), [driver Neon](https://neon.com/docs/serverless/serverless-driver).
+
+## Branches e publicação
+
+`main` é a branch de desenvolvimento. `production` é a branch rastreada pelo ambiente Production da Vercel. Os pushes em `main` e `dev` não disparam deploy automático; `production` publica o site usando as variáveis de Production e o banco persistente existente.
+
+Para publicar alterações testadas:
+
+```powershell
+git switch main
+npm test
+npm run build
+git push origin main
+git switch production
+git merge --ff-only main
+git push origin production
+git switch main
+```
+
+Confira o deployment READY na Vercel e teste o site após o push. Não copie as credenciais do banco de produção para o repositório. As pastas antigas são separadas por lista automaticamente, preservando cartas e banners.

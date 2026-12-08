@@ -35,7 +35,7 @@ test('Postgres: instâncias independentes não perdem escritas e mantêm isolame
   const buys=await Promise.all([serverA,serverB].map(server=>call(server,`/api/entries/${card.id}/buy`,'POST',{quantity:1},cookie)));
   assert.deepEqual(buys.map(r=>r.status).sort(),[200,404]);
   const data=(await call(serverB,'/api/data','GET',undefined,cookie)).body;
-  assert.equal(data.entries.length,1); assert.equal(data.entries[0].quantity,1); assert.equal(data.entries[0].folderId,folder.id);
+  assert.equal(data.entries.length,1); assert.equal(data.entries[0].quantity,1); assert.equal(data.entries[0].folderId,null);
   const [dupA,dupB]=await Promise.all([signup(serverA,'duplicate@pg.test'),signup(serverB,'duplicate@pg.test')]);
   assert.deepEqual([dupA.status,dupB.status].sort(),[200,409]);
 });

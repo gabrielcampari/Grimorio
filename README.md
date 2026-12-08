@@ -68,3 +68,5 @@ A opção Pastas abre uma galeria de decks com banners; Todas as cartas mantém 
 ## Publicação online
 
 A configuração de deploy e importação opcional de contas/listas locais está em [DEPLOY.md](DEPLOY.md). O cadastro em produção exige um banco Neon inicializado e a variável DATABASE_URL. A API não usa arquivos temporários na Vercel. Os cookies de produção são Secure e o limite de tentativas de login é persistente. A configuração não inclui APIs pagas de preços.
+
+Pastas pertencem à Lista de compras, Wishlist ou Minha coleção. Use “Adicionar a outra lista” na pasta ou nos detalhes da carta para copiar sem remover o original, escolhendo uma pasta existente ou criando outra. O modo evento usa as pastas da lista de compras. Marcar uma compra envia a cópia para a coleção sem transportar a pasta de compras.
