@@ -20,3 +20,17 @@
 .detail-heading::after{content:'';display:block;clear:both}.offers-heading{margin-top:24px}
 #store-help{grid-column:1/-1;color:var(--muted);line-height:1.5;font-size:.875rem}
 @media(max-width:600px){.catalog-pick{display:none}.catalog-suggestions button{gap:12px}.detail-card-image{width:70px;height:98px}}
+
+/* Alinhamento da pesquisa e formulário manual recolhido */
+.search{display:flex;align-items:center;align-self:center}
+.search span{top:50%;transform:translateY(-50%);left:12px;width:18px;height:18px;display:flex;align-items:center;justify-content:center;pointer-events:none;line-height:1}
+.search span svg{display:block;flex-shrink:0}
+.search input{height:44px;padding-top:10px;padding-bottom:10px;line-height:22px;padding-left:36px}
+.entry-fields{border:1px solid var(--border);border-radius:9px;margin:20px 0 0;background:#131b15}
+.entry-fields>summary{list-style:none;display:flex;align-items:center;gap:13px;padding:16px;color:#dce5d3;line-height:1.5}
+.entry-fields>summary::-webkit-details-marker{display:none}
+.entry-fields>summary small{display:block;color:var(--muted);font-size:.875rem;margin-top:3px}
+.disclosure-chevron{width:9px;height:9px;border-right:2px solid var(--lime);border-bottom:2px solid var(--lime);transform:rotate(-45deg);flex-shrink:0;margin-right:3px}
+.entry-fields[open]>summary{border-bottom:1px solid var(--border)}
+.entry-fields[open]>summary .disclosure-chevron{transform:rotate(45deg)}
+.entry-fields>.form-grid{padding:0 16px;margin:18px 0}
