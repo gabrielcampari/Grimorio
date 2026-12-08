@@ -1,5 +1,23 @@
 {
-  "name": "grimorio-tcg", "version": "0.1.0", "private": true, "type": "module",
-  "scripts": { "start": "node server/index.js", "test": "node --test" },
-  "engines": { "node": ">=22" }
+  "name": "grimorio-tcg",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server/index.js",
+    "test": "node --test",
+    "build": "node scripts/build.mjs",
+    "db:setup": "node --env-file-if-exists=.env scripts/db-setup.mjs",
+    "db:import": "node --env-file-if-exists=.env scripts/db-import.mjs"
+  },
+  "engines": {
+    "node": "22.x"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.2"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.2",
+    "sharp": "^0.35.6"
+  }
 }

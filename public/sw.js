@@ -1,5 +1,5 @@
 const CACHE = 'grimorio-shell';
-const ASSETS = ['/', '/app.js', '/styles.css', '/icon.svg', '/manifest.webmanifest'];
+const ASSETS = ['/', '/app.js', '/styles.css', '/icon.svg', '/icon-180.png', '/icon-192.png', '/icon-512.png', '/manifest.webmanifest'];
 self.addEventListener('install', event => { event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(ASSETS))); self.skipWaiting(); });
 self.addEventListener('activate', event => event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('grimorio-shell') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', event => {

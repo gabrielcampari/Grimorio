@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
 import { openStore } from './store.js';
+import { connectPostgresStore } from './postgres-store.js';
 
 const root = fileURLToPath(new URL('../public/', import.meta.url));
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -44,10 +45,14 @@ async function searchCards(query) {
   return lookup;
 }
 
-export async function createApp({ dataFile = process.env.DATA_FILE || fileURLToPath(new URL('../data/db.json', import.meta.url)), secure = process.env.COOKIE_SECURE === 'true' } = {}) {
-  const store = await openStore(dataFile);
-  const attempts = new Map();
-  return http.createServer(async (req, res) => {
+export async function createRequestHandler(options = {}) {
+  const hosted = options.hosted ?? Boolean(process.env.VERCEL);
+  const secure = options.secure ?? (hosted || process.env.COOKIE_SECURE === 'true');
+  const dataFile = options.dataFile || process.env.DATA_FILE || fileURLToPath(new URL('../data/db.json', import.meta.url));
+  const databaseURL = options.databaseURL ?? (Object.hasOwn(options, 'dataFile') ? '' : process.env.DATABASE_URL || process.env.POSTGRES_URL);
+  if (hosted && !databaseURL && !options.store) throw new Error('Configure DATABASE_URL antes de publicar.');
+  const store = options.store || (databaseURL ? await connectPostgresStore(databaseURL) : await openStore(dataFile));
+  return async (req, res) => {
     const send = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
     try {
       res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -56,10 +61,10 @@ export async function createApp({ dataFile = process.env.DATA_FILE || fileURLToP
       const url = new URL(req.url, 'http://localhost');
       if (!url.pathname.startsWith('/api/')) {
         if (!['GET', 'HEAD'].includes(req.method)) return send(405, { error: 'Método não permitido.' });
-        const names = { '/': 'index.html', '/app.js': 'app.js', '/styles.css': 'styles.css', '/sw.js': 'sw.js', '/manifest.webmanifest': 'manifest.webmanifest', '/icon.svg': 'icon.svg' };
+        const names = { '/': 'index.html', '/app.js': 'app.js', '/styles.css': 'styles.css', '/sw.js': 'sw.js', '/manifest.webmanifest': 'manifest.webmanifest', '/icon.svg': 'icon.svg', '/icon-180.png': 'icon-180.png', '/icon-192.png': 'icon-192.png', '/icon-512.png': 'icon-512.png' };
         const name = names[url.pathname];
         if (!name) return send(404, { error: 'Página não encontrada.' });
-        const mime = { html: 'text/html', js: 'text/javascript', css: 'text/css', webmanifest: 'application/manifest+json', svg: 'image/svg+xml' };
+        const mime = { html: 'text/html', js: 'text/javascript', css: 'text/css', webmanifest: 'application/manifest+json', svg: 'image/svg+xml', png: 'image/png' };
         res.writeHead(200, { 'Content-Type': `${mime[name.split('.').pop()]}; charset=utf-8`, 'Cache-Control': 'no-cache' });
         const file = await readFile(path.join(root, name));
         return res.end(req.method === 'HEAD' ? undefined : file);
@@ -71,23 +76,41 @@ export async function createApp({ dataFile = process.env.DATA_FILE || fileURLToP
       }
       let body = {};
       if (['POST', 'PATCH', 'PUT'].includes(req.method)) {
-        const chunks = []; let size = 0;
-        for await (const chunk of req) { size += chunk.length; if (size > 40000) fail(413, 'Dados muito grandes.'); chunks.push(chunk); }
-        try { body = JSON.parse(Buffer.concat(chunks).toString() || '{}'); } catch { fail(400, 'JSON inválido.'); }
+        if (req.body !== undefined) {
+          if (Buffer.isBuffer(req.body) || typeof req.body === 'string') {
+            if (Buffer.byteLength(req.body) > 40000) fail(413, 'Dados muito grandes.');
+            try { body = JSON.parse(req.body.toString() || '{}'); } catch { fail(400, 'JSON inválido.'); }
+          } else {
+            if (Buffer.byteLength(JSON.stringify(req.body)) > 40000) fail(413, 'Dados muito grandes.');
+            body = req.body;
+          }
+        } else {
+          const chunks = []; let size = 0;
+          for await (const chunk of req) { size += chunk.length; if (size > 40000) fail(413, 'Dados muito grandes.'); chunks.push(chunk); }
+          try { body = JSON.parse(Buffer.concat(chunks).toString() || '{}'); } catch { fail(400, 'JSON inválido.'); }
+        }
         if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'Dados inválidos.');
       }
       const token = req.headers.cookie?.split(';').map(c => c.trim()).find(c => c.startsWith('session='))?.slice(8);
-      const state = store.read();
+      const state = await store.read();
       const session = token && state.sessions.find(s => s.token === hash(token) && s.expires > Date.now());
       const user = session && state.users.find(u => u.id === session.userId);
       const cookie = (value, age) => res.setHeader('Set-Cookie', `session=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${age}${secure ? '; Secure' : ''}`);
       if (url.pathname === '/api/me' && req.method === 'GET') return send(200, { user: user ? publicUser(user) : null });
       if (['/api/register', '/api/login'].includes(url.pathname) && req.method === 'POST') {
-        const key = req.socket.remoteAddress;
-        const history = (attempts.get(key) || []).filter(t => t > Date.now() - 900000);
-        if (history.length >= 25) fail(429, 'Muitas tentativas. Aguarde 15 minutos.');
-        history.push(Date.now()); attempts.set(key, history);
         const email = str(body.email, 254).toLowerCase();
+        const ip = hosted ? str(req.headers['x-forwarded-for'], 200).split(',')[0].trim() || 'unknown' : req.socket?.remoteAddress || 'unknown';
+        const moment = Date.now();
+        await store.mutate(db => {
+          db.authAttempts ||= {};
+          for (const [key, times] of Object.entries(db.authAttempts)) {
+            const recent = times.filter(time => time > moment - 900000);
+            if (recent.length) db.authAttempts[key] = recent; else delete db.authAttempts[key];
+          }
+          const limits = [[hash('ip:' + ip), 75], [hash('email:' + email), 25]];
+          for (const [key, limit] of limits) if ((db.authAttempts[key] || []).length >= limit) fail(429, 'Muitas tentativas. Aguarde 15 minutos.');
+          for (const [key] of limits) (db.authAttempts[key] ||= []).push(moment);
+        });
         const password = body.password;
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || typeof password !== 'string' || password.length < 10 || password.length > 128) fail(400, 'Informe um e-mail válido e senha de 10 a 128 caracteres.');
         let account;
@@ -214,8 +237,11 @@ export async function createApp({ dataFile = process.env.DATA_FILE || fileURLToP
       const offerMatch = url.pathname.match(/^\/api\/offers\/([^/]+)$/);
       if (offerMatch && req.method === 'DELETE') { await store.mutate(db => { db.offers = db.offers.filter(o => !(o.id === offerMatch[1] && o.userId === user.id)); }); return send(200, { ok: true }); }
       fail(404, 'Recurso não encontrado.');
-    } catch (error) { if (!error.status) console.error(error); send(error.status || 500, { error: error.status ? error.message : 'Não foi possível concluir. Tente novamente.' }); }
-  });
+    } catch (error) { if (!error.status) console.error('Falha interna no Grimório:', error.code || error.name); send(error.status || 500, { error: error.status ? error.message : 'Não foi possível concluir. Tente novamente.' }); }
+  };
+}
+export async function createApp(options) {
+  return http.createServer(await createRequestHandler(options));
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const server = await createApp();

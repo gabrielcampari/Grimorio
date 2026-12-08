@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { PGlite } from '@electric-sql/pglite';
+import { createPostgresStore, emptyState } from '../server/postgres-store.js';
+import { createApp } from '../server/index.js';
+
+test('Postgres: instâncias independentes não perdem escritas e mantêm isolamento das contas', async t => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  await db.exec(await readFile(new URL('../server/schema.sql', import.meta.url), 'utf8'));
+  await db.query('INSERT INTO grimorio_state(id, data) VALUES (1, $1::jsonb)', [JSON.stringify(emptyState())]);
+  const query = async (sql, params) => (await db.query(sql, params)).rows;
+  const a = createPostgresStore(query), b = createPostgresStore(query);
+  await Promise.all([a.mutate(s => s.folders.push({id:'first'})), b.mutate(s => s.folders.push({id:'second'}))]);
+  assert.deepEqual((await a.read()).folders.map(f => f.id).sort(), ['first','second']);
+  await assert.rejects(a.mutate(s => { s.folders.length = 0; throw new Error('rollback'); }), /rollback/);
+  assert.equal((await b.read()).folders.length, 2);
+  const serverA = await createApp({store:a,hosted:true}), serverB = await createApp({store:b,hosted:true});
+  await Promise.all([serverA, serverB].map(server => new Promise(resolve => server.listen(0, '127.0.0.1', resolve))));
+  t.after(() => Promise.all([serverA, serverB].map(server => new Promise(resolve => server.close(resolve)))));
+  const call = async (server, route, method='GET', data, cookie) => {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}${route}`, { method, headers:{...(method==='GET'?{}:{'Content-Type':'application/json'}),...(cookie?{Cookie:cookie}:{})},...(data===undefined?{}:{body:JSON.stringify(data)}) });
+    return {status:response.status,body:await response.json(),cookie:response.headers.get('set-cookie')};
+  };
+  const signup = (server,email) => call(server,'/api/register','POST',{name:'Jogador',email,password:'postgres-test-password'});
+  const [first, second] = await Promise.all([signup(serverA,'first@pg.test'), signup(serverB,'second@pg.test')]);
+  assert.equal(first.status,200); assert.equal(second.status,200);
+  assert.match(first.cookie,/; Secure/);
+  const cookie = first.cookie.split(';')[0], otherCookie=second.cookie.split(';')[0];
+  assert.equal((await call(serverB,'/api/me','GET',undefined,cookie)).body.user.email,'first@pg.test');
+  const folder=(await call(serverA,'/api/folders','POST',{name:'Krenko'},cookie)).body.folder;
+  const card=(await call(serverB,'/api/entries','POST',{name:'Sol Ring',game:'Magic',list:'buy',quantity:1,folderId:folder.id},cookie)).body.entry;
+  assert.equal((await call(serverA,'/api/data','GET',undefined,otherCookie)).body.entries.length,0);
+  const buys=await Promise.all([serverA,serverB].map(server=>call(server,`/api/entries/${card.id}/buy`,'POST',{quantity:1},cookie)));
+  assert.deepEqual(buys.map(r=>r.status).sort(),[200,404]);
+  const data=(await call(serverB,'/api/data','GET',undefined,cookie)).body;
+  assert.equal(data.entries.length,1); assert.equal(data.entries[0].quantity,1); assert.equal(data.entries[0].folderId,folder.id);
+  const [dupA,dupB]=await Promise.all([signup(serverA,'duplicate@pg.test'),signup(serverB,'duplicate@pg.test')]);
+  assert.deepEqual([dupA.status,dupB.status].sort(),[200,409]);
+});

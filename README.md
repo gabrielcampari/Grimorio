@@ -1,12 +1,14 @@
 # Grimório TCG
 
-Organizador de cartas com foco em Magic e compras em lojas brasileiras. Primeira versão local, sem dependências externas de execução.
+Organizador de cartas com foco em Magic e compras em lojas brasileiras. Com execução local ou publicação na Vercel, usando Neon/Postgres para manter os dados online. Veja [DEPLOY.md](DEPLOY.md) para publicar e instalar no celular.
 
 ## Rodar
 
-Requer Node.js 22 ou superior.
+Requer Node.js 22. Instale as dependências e gere os ícones antes da primeira execução.
 
 ```sh
+npm install
+npm run build
 npm start
 ```
 
@@ -19,7 +21,7 @@ npm test
 ## Funcionalidades
 
 - Cadastro e login com senha derivada usando scrypt e sessão em cookie HttpOnly.
-- Dados separados por usuário e persistidos em `data/db.json` (fora do controle de versão).
+- Dados separados por usuário: arquivo `data/db.json` no desenvolvimento local ou Neon/Postgres na Vercel.
 - Coleção, wishlist e lista de compras com quantidade, edição, idioma, estado, acabamento, prioridade e preço alvo.
 - Busca no catálogo Magic/Scryfall com seleção de edição; cadastro manual de Pokémon, Yu-Gi-Oh! e outros jogos.
 - Ofertas manuais com nome da loja, cidade/evento, estoque, valor unitário em BRL, link e data do registro.
@@ -40,7 +42,7 @@ O servidor consulta `https://api.scryfall.com/cards/search`, limita a frequênci
 
 Para testar na mesma rede, configure `HOST=0.0.0.0` antes de iniciar e abra o IP do computador na porta 3000. Acesso HTTP por IP permite testar a interface; a instalação PWA e o funcionamento do service worker exigem HTTPS (exceto em localhost). Não há necessidade de aplicativo de loja.
 
-Em um futuro ambiente HTTPS: no Android, use “Instalar app” no navegador; no iPhone, abra no Safari e escolha Compartilhar → Adicionar à Tela de Início. A instalação é gerenciada pelo navegador e pode variar conforme a plataforma. O manifesto inclui ícone SVG; ícones PNG específicos para iOS ainda poderão ser adicionados.
+Em um futuro ambiente HTTPS: no Android, use “Instalar app” no navegador; no iPhone, abra no Safari e escolha Compartilhar → Adicionar à Tela de Início. A instalação é gerenciada pelo navegador e pode variar conforme a plataforma. O manifesto inclui ícones PNG para Android e um ícone específico para a tela inicial do iOS.
 
 ## Configuração
 
@@ -62,3 +64,7 @@ Os testes cobrem autenticação, separação de dados, validação de ofertas, c
 Crie pastas como Krenko ou Commander em qualquer aba. As pastas pertencem à sua conta e são compartilhadas entre compras, wishlist, coleção e modo evento; o filtro escolhido acompanha a navegação. Cada registro de carta pertence a uma pasta ou a Sem pasta. Escolha a pasta ao adicionar ou nos detalhes da carta. Ao comprar uma cópia, a coleção mantém sua pasta, sem misturar cópias de decks diferentes. Excluir uma pasta mantém as cartas e ofertas, mantendo-as em Todas as cartas. A exportação JSON e a leitura offline da sessão incluem as pastas.
 
 A opção Pastas abre uma galeria de decks com banners; Todas as cartas mantém também os registros não atribuídos a decks. Em Nova pasta ou Editar pasta / banner, busque uma carta no catálogo Magic ou escolha uma imagem das suas listas. O banner é salvo com a pasta, não adiciona cartas à lista e permanece mesmo se a carta original for removida. Você pode remover ou trocar a capa a qualquer momento.
+
+## Publicação online
+
+A configuração de deploy e importação opcional de contas/listas locais está em [DEPLOY.md](DEPLOY.md). O cadastro em produção exige um banco Neon inicializado e a variável DATABASE_URL. A API não usa arquivos temporários na Vercel. Os cookies de produção são Secure e o limite de tentativas de login é persistente. A configuração não inclui APIs pagas de preços.
