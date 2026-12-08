@@ -2,6 +2,7 @@ import { createRequestHandler } from '../server/index.js';
 
 let initialized;
 export default async function handler(req, res) {
+  if (process.env.GRIMORIO_IMPORT_TOKEN_HASH) { res.statusCode=503; res.setHeader('Content-Type','application/json'); res.setHeader('Cache-Control','no-store'); res.end(JSON.stringify({error:'Preparando seus dados para o acesso online. Aguarde alguns instantes.'})); return; }
   try {
     if (!initialized) {
       initialized = createRequestHandler({ hosted: true, secure: true });

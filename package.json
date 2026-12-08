@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node --env-file-if-exists=.env server/index.js",
     "test": "node --test",
-    "build": "node scripts/build.mjs",
+    "build": "node scripts/db-setup.mjs && node scripts/build.mjs",
     "db:setup": "node --env-file-if-exists=.env scripts/db-setup.mjs",
     "db:import": "node --env-file-if-exists=.env scripts/db-import.mjs"
   },
