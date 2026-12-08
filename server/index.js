@@ -1,0 +1,164 @@
+import http from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
+import { randomBytes, randomUUID, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
+import { openStore } from './store.js';
+
+const root = fileURLToPath(new URL('../public/', import.meta.url));
+const hash = value => createHash('sha256').update(value).digest('hex');
+const publicUser = ({ id, name, email }) => ({ id, name, email });
+const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
+const str = (v, max = 200) => typeof v === 'string' ? v.trim().slice(0, max) : '';
+const positive = (v, max = 9999) => Number.isInteger(v) && v > 0 && v <= max;
+const validURL = v => { try { return ['https:', 'http:'].includes(new URL(v).protocol); } catch { return false; } };
+const cache = new Map();
+let lastLookup = 0;
+let lookupQueue = Promise.resolve();
+async function searchCards(query) {
+  const saved = cache.get(query);
+  if (saved && Date.now() - saved.at < 86400000) return saved.cards;
+  const lookup = lookupQueue.then(async () => {
+    await new Promise(resolve => setTimeout(resolve, Math.max(0, 150 - (Date.now() - lastLookup))));
+    lastLookup = Date.now();
+    const response = await fetch(`https://api.scryfall.com/cards/search?q=${encodeURIComponent(query)}&unique=prints&order=name`, {
+      headers: { 'User-Agent': 'GrimorioTCG/0.1 (personal collection organizer)', Accept: 'application/json' }, signal: AbortSignal.timeout(12000)
+    });
+    if (response.status === 404) return [];
+    if (!response.ok) fail(502, 'O catálogo está indisponível. Tente novamente mais tarde ou adicione manualmente.');
+    const data = await response.json();
+    const cards = data.data.slice(0, 24).map(c => ({ catalogId: c.id, name: c.printed_name || c.name, game: 'Magic', set: `${c.set_name} · ${c.collector_number}`, language: c.lang, image: c.image_uris?.normal || c.card_faces?.[0]?.image_uris?.normal || '', reference: { usd: c.prices.usd, eur: c.prices.eur, source: 'Scryfall', url: c.scryfall_uri, checkedAt: new Date().toISOString() } }));
+    if (cache.size > 200) cache.delete(cache.keys().next().value);
+    cache.set(query, { at: Date.now(), cards });
+    return cards;
+  });
+  lookupQueue = lookup.catch(() => {});
+  return lookup;
+}
+
+export async function createApp({ dataFile = process.env.DATA_FILE || fileURLToPath(new URL('../data/db.json', import.meta.url)), secure = process.env.COOKIE_SECURE === 'true' } = {}) {
+  const store = await openStore(dataFile);
+  const attempts = new Map();
+  return http.createServer(async (req, res) => {
+    const send = (code, body) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
+    try {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+      res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' https://cards.scryfall.io; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+      const url = new URL(req.url, 'http://localhost');
+      if (!url.pathname.startsWith('/api/')) {
+        if (!['GET', 'HEAD'].includes(req.method)) return send(405, { error: 'Método não permitido.' });
+        const names = { '/': 'index.html', '/app.js': 'app.js', '/styles.css': 'styles.css', '/sw.js': 'sw.js', '/manifest.webmanifest': 'manifest.webmanifest', '/icon.svg': 'icon.svg' };
+        const name = names[url.pathname];
+        if (!name) return send(404, { error: 'Página não encontrada.' });
+        const mime = { html: 'text/html', js: 'text/javascript', css: 'text/css', webmanifest: 'application/manifest+json', svg: 'image/svg+xml' };
+        res.writeHead(200, { 'Content-Type': `${mime[name.split('.').pop()]}; charset=utf-8`, 'Cache-Control': 'no-cache' });
+        const file = await readFile(path.join(root, name));
+        return res.end(req.method === 'HEAD' ? undefined : file);
+      }
+      if (!['GET', 'HEAD'].includes(req.method)) {
+        const origin = req.headers.origin;
+        if (origin && new URL(origin).host !== req.headers.host) fail(403, 'Origem não permitida.');
+        if (!req.headers['content-type']?.startsWith('application/json')) fail(415, 'Envie dados JSON.');
+      }
+      let body = {};
+      if (['POST', 'PATCH', 'PUT'].includes(req.method)) {
+        const chunks = []; let size = 0;
+        for await (const chunk of req) { size += chunk.length; if (size > 40000) fail(413, 'Dados muito grandes.'); chunks.push(chunk); }
+        try { body = JSON.parse(Buffer.concat(chunks).toString() || '{}'); } catch { fail(400, 'JSON inválido.'); }
+        if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'Dados inválidos.');
+      }
+      const token = req.headers.cookie?.split(';').map(c => c.trim()).find(c => c.startsWith('session='))?.slice(8);
+      const state = store.read();
+      const session = token && state.sessions.find(s => s.token === hash(token) && s.expires > Date.now());
+      const user = session && state.users.find(u => u.id === session.userId);
+      const cookie = (value, age) => res.setHeader('Set-Cookie', `session=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${age}${secure ? '; Secure' : ''}`);
+      if (url.pathname === '/api/me' && req.method === 'GET') return send(200, { user: user ? publicUser(user) : null });
+      if (['/api/register', '/api/login'].includes(url.pathname) && req.method === 'POST') {
+        const key = req.socket.remoteAddress;
+        const history = (attempts.get(key) || []).filter(t => t > Date.now() - 900000);
+        if (history.length >= 25) fail(429, 'Muitas tentativas. Aguarde 15 minutos.');
+        history.push(Date.now()); attempts.set(key, history);
+        const email = str(body.email, 254).toLowerCase();
+        const password = body.password;
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || typeof password !== 'string' || password.length < 10 || password.length > 128) fail(400, 'Informe um e-mail válido e senha de 10 a 128 caracteres.');
+        let account;
+        const newToken = randomBytes(32).toString('hex');
+        await store.mutate(db => {
+          if (url.pathname === '/api/register') {
+            if (!str(body.name, 80)) fail(400, 'Informe seu nome.');
+            if (db.users.some(u => u.email === email)) fail(409, 'Já existe uma conta com este e-mail.');
+            const salt = randomBytes(16).toString('hex');
+            account = { id: randomUUID(), name: str(body.name, 80), email, salt, password: scryptSync(password, salt, 64).toString('hex') };
+            db.users.push(account);
+          } else {
+            account = db.users.find(u => u.email === email);
+            const derived = scryptSync(password, account?.salt || 'missing-account', 64);
+            if (!account || !timingSafeEqual(derived, Buffer.from(account.password, 'hex'))) fail(401, 'E-mail ou senha incorretos.');
+          }
+          db.sessions = db.sessions.filter(s => s.expires > Date.now());
+          db.sessions.push({ token: hash(newToken), userId: account.id, expires: Date.now() + 30 * 86400000 });
+        });
+        cookie(newToken, 30 * 86400);
+        return send(200, { user: publicUser(account) });
+      }
+      if (!user) fail(401, 'Entre na sua conta para continuar.');
+      if (url.pathname === '/api/logout' && req.method === 'POST') {
+        await store.mutate(db => { db.sessions = db.sessions.filter(s => s.token !== hash(token)); });
+        cookie('', 0); return send(200, { ok: true });
+      }
+      if (url.pathname === '/api/cards' && req.method === 'GET') {
+        const q = str(url.searchParams.get('q'), 160);
+        if (q.length < 2) fail(400, 'Digite pelo menos dois caracteres.');
+        return send(200, { cards: await searchCards(q) });
+      }
+      if (url.pathname === '/api/data' && req.method === 'GET') return send(200, { entries: state.entries.filter(e => e.userId === user.id), offers: state.offers.filter(o => o.userId === user.id) });
+      if (url.pathname === '/api/entries' && req.method === 'POST') {
+        const name = str(body.name), game = str(body.game, 40), list = body.list;
+        if (!name || !['Magic', 'Pokémon', 'Yu-Gi-Oh!', 'Outros'].includes(game) || !['buy', 'wish', 'collection'].includes(list) || !positive(body.quantity)) fail(400, 'Confira nome, jogo, lista e quantidade.');
+        if (body.target !== null && body.target !== undefined && (!Number.isFinite(body.target) || body.target < 0 || body.target > 1000000)) fail(400, 'Preço alvo inválido.');
+        const entry = { id: randomUUID(), userId: user.id, name, game, list, quantity: body.quantity, set: str(body.set), language: str(body.language, 30) || 'Qualquer', condition: str(body.condition, 30) || 'NM', finish: body.finish === 'Foil' ? 'Foil' : 'Normal', target: body.target ?? null, priority: ['high', 'normal', 'low'].includes(body.priority) ? body.priority : 'normal', notes: str(body.notes, 500), image: typeof body.image === 'string' && /^https:\/\/cards\.scryfall\.io\//.test(body.image) ? body.image : '', catalogId: str(body.catalogId, 50), createdAt: new Date().toISOString() };
+        await store.mutate(db => db.entries.push(entry)); return send(201, { entry });
+      }
+      const match = url.pathname.match(/^\/api\/entries\/([^/]+)(?:\/(buy|offers))?$/);
+      if (match) {
+        const id = match[1], action = match[2];
+        const entry = state.entries.find(e => e.id === id && e.userId === user.id);
+        if (!entry) fail(404, 'Carta não encontrada.');
+        if (action === 'offers' && req.method === 'POST') {
+          if (!str(body.store) || !Number.isFinite(body.price) || body.price < 0 || body.price > 1000000 || !positive(body.stock) || (body.url && !validURL(body.url))) fail(400, 'Informe loja, preço, estoque e um link válido (opcional).');
+          const offer = { id: randomUUID(), entryId: id, userId: user.id, store: str(body.store), city: str(body.city), price: body.price, stock: body.stock, url: str(body.url, 2000), checkedAt: new Date().toISOString(), source: 'manual' };
+          await store.mutate(db => db.offers.push(offer)); return send(201, { offer });
+        }
+        if (action === 'buy' && req.method === 'POST') {
+          await store.mutate(db => {
+            const current = db.entries.find(e => e.id === id && e.userId === user.id);
+            if (!current) fail(404, 'Carta não encontrada.');
+            if (current.list === 'collection') fail(400, 'Esta carta já está na coleção.');
+            const quantity = body.quantity ?? 1;
+            if (!positive(quantity) || quantity > current.quantity) fail(400, 'Quantidade inválida.');
+            const owned = db.entries.find(e => e.userId === user.id && e.list === 'collection' && e.name === current.name && e.game === current.game && e.set === current.set && e.finish === current.finish && e.condition === current.condition && e.language === current.language);
+            if (owned) owned.quantity += quantity;
+            else db.entries.push({ ...current, id: randomUUID(), list: 'collection', quantity });
+            current.quantity -= quantity;
+            if (!current.quantity) { db.entries = db.entries.filter(e => e.id !== id); db.offers = db.offers.filter(o => o.entryId !== id); }
+          }); return send(200, { ok: true });
+        }
+        if (!action && req.method === 'PATCH') {
+          if (!['buy', 'wish', 'collection'].includes(body.list)) fail(400, 'Lista inválida.');
+          await store.mutate(db => { db.entries.find(e => e.id === id && e.userId === user.id).list = body.list; }); return send(200, { ok: true });
+        }
+        if (!action && req.method === 'DELETE') {
+          await store.mutate(db => { db.entries = db.entries.filter(e => e.id !== id); db.offers = db.offers.filter(o => o.entryId !== id); }); return send(200, { ok: true });
+        }
+      }
+      const offerMatch = url.pathname.match(/^\/api\/offers\/([^/]+)$/);
+      if (offerMatch && req.method === 'DELETE') { await store.mutate(db => { db.offers = db.offers.filter(o => !(o.id === offerMatch[1] && o.userId === user.id)); }); return send(200, { ok: true }); }
+      fail(404, 'Recurso não encontrado.');
+    } catch (error) { if (!error.status) console.error(error); send(error.status || 500, { error: error.status ? error.message : 'Não foi possível concluir. Tente novamente.' }); }
+  });
+}
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const server = await createApp();
+  server.listen(Number(process.env.PORT || 3000), process.env.HOST || '127.0.0.1', () => console.log(`Grimório TCG em http://localhost:${process.env.PORT || 3000}`));
+}
