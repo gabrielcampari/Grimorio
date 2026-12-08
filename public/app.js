@@ -6,8 +6,8 @@ let user, entries = [], offers = [], view = 'buy', query = '', game = 'all', ord
 let authMode = 'login';
 const labels = { buy: 'Lista de compras', wish: 'Wishlist', collection: 'Minha coleção', event: 'Modo evento' };
 const toast = message => { $('#toast').textContent = message; $('#toast').classList.add('visible'); setTimeout(() => $('#toast').classList.remove('visible'), 4500); };
-async function api(url, method = 'GET', data) {
-  const response = await fetch(url, { method, credentials: 'same-origin', headers: method === 'GET' ? {} : { 'Content-Type': 'application/json' }, ...(data === undefined ? {} : { body: JSON.stringify(data) }) });
+async function api(url, method = 'GET', data, signal) {
+  const response = await fetch(url, { method, signal, credentials: 'same-origin', headers: method === 'GET' ? {} : { 'Content-Type': 'application/json' }, ...(data === undefined ? {} : { body: JSON.stringify(data) }) });
   const json = await response.json();
   if (!response.ok) { if (response.status === 401 && user) { sessionStorage.removeItem('grimorio-offline'); user = null; auth(); } throw new Error(json.error); }
   return json;
@@ -54,22 +54,78 @@ function card(e) {
 }
 function modal(html) { $('#modal').innerHTML = `<div class="dialog-head"><a class="mini-brand">✧ grimório.</a><button id="close-modal" aria-label="Fechar janela">×</button></div>${html}`; $('#close-modal').onclick = () => $('#modal').close(); if (!$('#modal').open) $('#modal').showModal(); }
 function addDialog() {
-  modal(`<h2>Uma nova carta no radar.</h2><p class="muted">Busque uma edição de Magic ou cadastre qualquer TCG.</p><form id="catalog-form" class="catalog-search"><input id="catalog-query" placeholder="Nome em inglês ou sintaxe Scryfall" minlength="2" aria-label="Buscar carta Magic" required><button class="secondary">Buscar Magic</button></form><div id="catalog-results" aria-live="polite"></div><form id="entry-form"><div class="form-grid"><label class="span-2">Nome da carta<input name="name" required maxlength="200"></label><label>Jogo<select name="game"><option>Magic</option><option>Pokémon</option><option>Yu-Gi-Oh!</option><option>Outros</option></select></label><label>Adicionar a<select name="list"><option value="buy">Lista de compras</option><option value="wish">Wishlist</option><option value="collection">Coleção</option></select></label><label class="span-2">Edição / número<input name="set" maxlength="200" placeholder="Ex.: Dominaria United · 1"></label><label>Quantidade<input name="quantity" type="number" min="1" max="9999" value="1" required></label><label>Preço alvo unitário (R$)<input name="target" type="number" min="0" max="1000000" step="0.01" placeholder="Opcional"></label><label>Idioma<input name="language" value="Qualquer" maxlength="30"></label><label>Estado<select name="condition"><option>NM</option><option>SP</option><option>MP</option><option>HP</option><option>Danificada</option></select></label><label>Acabamento<select name="finish"><option>Normal</option><option>Foil</option></select></label><label>Prioridade<select name="priority"><option value="normal">Normal</option><option value="high">Alta</option><option value="low">Baixa</option></select></label><label class="span-2">Anotações<textarea name="notes" maxlength="500" placeholder="Deck, loja ou evento em que procurar..."></textarea></label></div><p class="error" id="form-error" role="alert"></p><button class="primary full">Salvar carta</button></form>`);
+  modal(`<h2>Uma nova carta no radar.</h2><p class="muted">Busque uma edição de Magic ou cadastre qualquer TCG.</p><form id="catalog-form" class="catalog-search"><input id="catalog-query" placeholder="Buscar carta: ex. Krenko" minlength="2" aria-label="Buscar carta Magic" aria-controls="catalog-results" aria-describedby="catalog-help" autocomplete="off" required><button class="secondary">Buscar Magic</button></form><p id="catalog-help" class="footnote">Digite pelo menos 2 letras para ver sugestões com imagem. Use Tab e Enter para escolher uma edição. Catálogo Magic: Scryfall.</p><div id="catalog-results" aria-live="polite" aria-atomic="true"></div><form id="entry-form"><div class="form-grid"><label class="span-2">Nome da carta<input name="name" required maxlength="200" autocomplete="off" aria-controls="catalog-results" placeholder="Digite para buscar uma carta Magic"></label><label>Jogo<select name="game"><option>Magic</option><option>Pokémon</option><option>Yu-Gi-Oh!</option><option>Outros</option></select></label><label>Adicionar a<select name="list"><option value="buy">Lista de compras</option><option value="wish">Wishlist</option><option value="collection">Coleção</option></select></label><label class="span-2">Edição / número<input name="set" maxlength="200" placeholder="Ex.: Dominaria United · 1"></label><label>Quantidade<input name="quantity" type="number" min="1" max="9999" value="1" required></label><label>Preço alvo unitário (R$)<input name="target" type="number" min="0" max="1000000" step="0.01" placeholder="Opcional"></label><label>Idioma<input name="language" value="Qualquer" maxlength="30"></label><label>Estado<select name="condition"><option>NM</option><option>SP</option><option>MP</option><option>HP</option><option>Danificada</option></select></label><label>Acabamento<select name="finish"><option>Normal</option><option>Foil</option></select></label><label>Prioridade<select name="priority"><option value="normal">Normal</option><option value="high">Alta</option><option value="low">Baixa</option></select></label><label class="span-2">Anotações<textarea name="notes" maxlength="500" placeholder="Deck, loja ou evento em que procurar..."></textarea></label></div><p class="error" id="form-error" role="alert"></p><button class="primary full">Salvar carta</button></form>`);
   const form = $('#entry-form'); form.elements.list.value = view === 'event' ? 'buy' : view;
-  let chosen;
-  form.elements.name.oninput = () => { chosen = null; };
-  form.elements.set.oninput = () => { chosen = null; };
-  form.elements.game.onchange = () => { chosen = null; };
-  $('#catalog-form').onsubmit = async event => {
-    event.preventDefault(); const button = $('button', event.target); button.disabled = true; $('#catalog-results').textContent = 'Buscando no Scryfall…';
+  let chosen, timer, controller, revision = 0;
+  const input = $('#catalog-query');
+  const results = $('#catalog-results');
+  const searchForm = $('#catalog-form');
+  const searchButton = $('button', searchForm);
+  const localCache = new Map();
+  function cancelSearch() {
+    clearTimeout(timer);
+    controller?.abort();
+    revision++;
+    results.removeAttribute('aria-busy');
+    searchButton.disabled = false;
+  }
+  function preview(card) {
+    results.innerHTML = '<div class="catalog-selection">' +
+      (card.image ? '<img src="' + esc(card.image) + '" alt="' + esc(card.name) + '">' : '<span class="catalog-placeholder" aria-hidden="true">✧</span>') +
+      '<div><b>✓ ' + esc(card.name) + '</b><small>' + esc(card.set) + ' · ' + esc(card.language) + '</small><small>Edição selecionada. Digite outra busca para trocar.</small></div></div>';
+  }
+  function showCards(cards) {
+    results.innerHTML = cards.length ? '<ul class="catalog-suggestions" aria-label="Sugestões de cartas Magic">' + cards.map((c, i) =>
+      '<li><button type="button" data-result="' + i + '">' +
+      (c.image ? '<img src="' + esc(c.image) + '" alt="' + esc(c.name) + '" loading="lazy">' : '<span class="catalog-placeholder" aria-hidden="true">✧</span>') +
+      '<span><b>' + esc(c.name) + '</b><small>' + esc(c.set) + ' · ' + esc(c.language) + '</small></span><span class="catalog-pick">Selecionar</span></button></li>'
+    ).join('') + '</ul>' : '<p class="footnote">Nenhuma carta encontrada. Tente o nome em inglês, refine a pesquisa ou cadastre manualmente.</p>';
+    results.querySelectorAll('[data-result]').forEach(button => button.onclick = () => {
+      cancelSearch();
+      chosen = cards[Number(button.dataset.result)];
+      for (const key of ['name', 'set', 'game', 'language']) form.elements[key].value = chosen[key];
+      input.value = chosen.name;
+      preview(chosen);
+      form.elements.quantity.focus();
+    });
+  }
+  async function search(value) {
+    cancelSearch();
+    const text = value.trim();
+    if (text.length < 2) { results.textContent = 'Digite pelo menos 2 letras para buscar cartas.'; return; }
+    const current = revision;
+    controller = new AbortController();
+    searchButton.disabled = true;
+    results.setAttribute('aria-busy', 'true');
+    results.textContent = 'Buscando cartas no Scryfall…';
     try {
-      const { cards } = await api(`/api/cards?q=${encodeURIComponent($('#catalog-query').value)}`);
-      if (!$('#catalog-results')) return;
-      $('#catalog-results').innerHTML = cards.length ? `<div class="catalog-grid">${cards.map((c, i) => `<button type="button" data-result="${i}">${c.image ? `<img src="${esc(c.image)}" alt="" loading="lazy">` : ''}<b>${esc(c.name)}</b><small>${esc(c.set)}</small></button>`).join('')}</div><p class="footnote">Catálogo: Scryfall. Referências em USD/EUR não representam cotações de lojas brasileiras.</p>` : '<p>Nenhuma carta encontrada. Tente o nome em inglês ou cadastre manualmente.</p>';
-      document.querySelectorAll('[data-result]').forEach(b => b.onclick = () => { chosen = cards[Number(b.dataset.result)]; for (const k of ['name', 'set', 'game', 'language']) form.elements[k].value = chosen[k]; $('#catalog-results').innerHTML = `<p class="selected-card">✓ ${esc(chosen.name)} · ${esc(chosen.set)}</p>`; });
-    } catch (e) { if ($('#catalog-results')) $('#catalog-results').textContent = e.message; }
-    finally { button.disabled = false; }
-  };
+      let cards = localCache.get(text);
+      if (!cards) {
+        ({ cards } = await api('/api/cards?q=' + encodeURIComponent(text), 'GET', undefined, controller.signal));
+        localCache.set(text, cards);
+      }
+      if (current !== revision || !results.isConnected || !$('#modal').open) return;
+      showCards(cards);
+    } catch (error) {
+      if (error.name !== 'AbortError' && current === revision && results.isConnected) results.textContent = error.message;
+    } finally {
+      if (current === revision) { results.removeAttribute('aria-busy'); searchButton.disabled = false; }
+    }
+  }
+  function schedule(value) {
+    cancelSearch();
+    chosen = null;
+    if (form.elements.game.value !== 'Magic') { results.textContent = 'Busca automática disponível para Magic. Cadastre este TCG manualmente.'; return; }
+    if (value.trim().length < 2) { results.textContent = 'Digite pelo menos 2 letras para buscar cartas.'; return; }
+    results.textContent = 'Preparando sugestões…';
+    timer = setTimeout(() => search(value), 400);
+  }
+  input.oninput = () => { form.elements.game.value = 'Magic'; schedule(input.value); };
+  form.elements.name.oninput = () => { input.value = form.elements.name.value; schedule(form.elements.name.value); };
+  form.elements.set.oninput = () => { chosen = null; cancelSearch(); results.textContent = ''; };
+  form.elements.game.onchange = () => { chosen = null; cancelSearch(); results.textContent = form.elements.game.value === 'Magic' ? '' : 'Busca automática disponível para Magic. Cadastre este TCG manualmente.'; };
+  searchForm.onsubmit = event => { event.preventDefault(); form.elements.game.value = 'Magic'; search(input.value); };
+  $('#modal').addEventListener('close', cancelSearch, { once: true });
   form.onsubmit = async event => {
     event.preventDefault(); const button = $('button[type="submit"]', form) || $('button', form); button.disabled = true;
     const data = Object.fromEntries(new FormData(form));
@@ -81,7 +137,8 @@ async function buyCard(id, button) { if (button) button.disabled = true; try { a
 function detail(id) {
   const entry = entries.find(e => e.id === id); if (!entry) return;
   const p = stats(entry);
-  modal(`<div class="detail-heading"><div class="eyebrow">${esc(entry.game)}</div><h2>${esc(entry.name)}</h2><p>${esc(entry.set)} · ${esc(entry.language)} · ${esc(entry.condition)} · ${esc(entry.finish)} · ${entry.quantity} cópia(s)</p>${entry.notes ? `<p>${esc(entry.notes)}</p>` : ''}</div><div class="detail-stats"><div><small>Menor oferta</small><strong>${p.min ? money(p.min.price) : '—'}</strong></div><div><small>Média das ofertas</small><strong>${p.avg !== null ? money(p.avg) : '—'}</strong></div></div><p class="footnote">Valores unitários, sem frete. A média é das ofertas abaixo, não de todo o mercado. Consulte estoque e preço na loja antes de comprar.</p><h3>Onde encontrar</h3><div class="offers">${p.list.length ? p.list.map(o => `<article><div><b>${esc(o.store)}</b><small>${esc(o.city || 'Local não informado')} · ${o.stock} em estoque</small><small>Inserida por você · ${new Date(o.checkedAt).toLocaleString('pt-BR')}</small>${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">Abrir oferta</a>` : ''}</div><strong>${money(o.price)}</strong><button data-remove-offer="${o.id}" aria-label="Excluir oferta de ${esc(o.store)}" ${offline ? 'disabled' : ''}>×</button></article>`).join('') : '<p class="muted">Nenhuma cotação. Adicione ofertas para comparar.</p>'}</div><details ${!p.list.length ? 'open' : ''}><summary>Adicionar oferta de loja</summary><form id="offer-form"><p class="footnote">Cadastre uma oferta para esta edição, idioma, estado e acabamento.</p><div class="form-grid"><label>Loja<input name="store" required maxlength="200" placeholder="Nome da loja"></label><label>Cidade / evento<input name="city" maxlength="200" placeholder="São Paulo / online"></label><label>Preço unitário (R$)<input name="price" type="number" min="0" max="1000000" step="0.01" required></label><label>Estoque<input name="stock" type="number" min="1" max="9999" value="1" required></label><label class="span-2">Link da oferta<input name="url" type="url" placeholder="https://..." maxlength="2000"></label></div><p class="error" id="offer-error" role="alert"></p><button class="secondary full" ${offline ? 'disabled' : ''}>Salvar oferta</button></form></details><div class="detail-actions">${entry.list !== 'collection' ? `<button class="primary" id="buy-one" ${offline ? 'disabled' : ''}>✓ Comprei uma cópia</button>` : ''}<button class="secondary" id="move" ${offline ? 'disabled' : ''}>${entry.list === 'wish' ? 'Mover para compras' : 'Mover para wishlist'}</button><button class="danger" id="delete-entry" ${offline ? 'disabled' : ''}>Excluir carta</button></div>`);
+  modal(`<div class="detail-heading">${entry.image ? `<img class="detail-card-image" src="${esc(entry.image)}" alt="${esc(entry.name)}">` : ''}<div class="eyebrow">${esc(entry.game)}</div><h2>${esc(entry.name)}</h2><p>${esc(entry.set)} · ${esc(entry.language)} · ${esc(entry.condition)} · ${esc(entry.finish)} · ${entry.quantity} cópia(s)</p>${entry.notes ? `<p>${esc(entry.notes)}</p>` : ''}</div><div class="detail-stats"><div><small>Menor oferta</small><strong>${p.min ? money(p.min.price) : '—'}</strong></div><div><small>Média das ofertas</small><strong>${p.avg !== null ? money(p.avg) : '—'}</strong></div></div><p class="footnote">Valores unitários, sem frete. A média é das ofertas abaixo, não de todo o mercado. Consulte estoque e preço na loja antes de comprar.</p><button type="button" class="secondary" id="detail-search" ${offline ? 'disabled' : ''}>Pesquisar outra carta</button><h3 class="offers-heading">Onde encontrar</h3><div class="offers">${p.list.length ? p.list.map(o => `<article><div><b>${esc(o.store)}</b><small>${esc(o.city || 'Local não informado')} · ${o.stock} em estoque</small><small>Inserida por você · ${new Date(o.checkedAt).toLocaleString('pt-BR')}</small>${o.url ? `<a href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">Abrir oferta</a>` : ''}</div><strong>${money(o.price)}</strong><button data-remove-offer="${o.id}" aria-label="Excluir oferta de ${esc(o.store)}" ${offline ? 'disabled' : ''}>×</button></article>`).join('') : '<p class="muted">Nenhuma cotação. Adicione ofertas para comparar.</p>'}</div><details ${!p.list.length ? 'open' : ''}><summary>Adicionar oferta de loja</summary><form id="offer-form"><p class="footnote">Cadastre uma oferta para esta edição, idioma, estado e acabamento.</p><div class="form-grid"><label>Loja<input name="store" required maxlength="200" placeholder="Ex.: nome da loja, não da carta" aria-describedby="store-help"><small id="store-help">Nome da loja que vende esta carta. Para buscar cartas, use “Pesquisar outra carta”.</small></label><label>Cidade / evento<input name="city" maxlength="200" placeholder="São Paulo / online"></label><label>Preço unitário (R$)<input name="price" type="number" min="0" max="1000000" step="0.01" required></label><label>Estoque<input name="stock" type="number" min="1" max="9999" value="1" required></label><label class="span-2">Link da oferta<input name="url" type="url" placeholder="https://..." maxlength="2000"></label></div><p class="error" id="offer-error" role="alert"></p><button class="secondary full" ${offline ? 'disabled' : ''}>Salvar oferta</button></form></details><div class="detail-actions">${entry.list !== 'collection' ? `<button class="primary" id="buy-one" ${offline ? 'disabled' : ''}>✓ Comprei uma cópia</button>` : ''}<button class="secondary" id="move" ${offline ? 'disabled' : ''}>${entry.list === 'wish' ? 'Mover para compras' : 'Mover para wishlist'}</button><button class="danger" id="delete-entry" ${offline ? 'disabled' : ''}>Excluir carta</button></div>`);
+  $('#detail-search').onclick = addDialog;
   $('#offer-form').onsubmit = async e => { e.preventDefault(); const button = $('button', e.target); button.disabled = true; const data = Object.fromEntries(new FormData(e.target)); try { await api(`/api/entries/${id}/offers`, 'POST', { ...data, price: Number(data.price), stock: Number(data.stock) }); await refresh(); detail(id); toast('Oferta adicionada.'); } catch (error) { $('#offer-error').textContent = error.message; button.disabled = false; } };
   document.querySelectorAll('[data-remove-offer]').forEach(b => b.onclick = async () => { try { await api(`/api/offers/${b.dataset.removeOffer}`, 'DELETE'); await refresh(); detail(id); } catch (e) { toast(e.message); } });
   if ($('#buy-one')) $('#buy-one').onclick = e => buyCard(id, e.target);
