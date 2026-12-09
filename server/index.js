@@ -1,3 +1,4 @@
+import { bulkEntries } from './bulk.js';
 import { createCardSearch } from './card-search.js';
 import { previewImport, saveImport } from './import-routes.js';
 import http from 'node:http';
@@ -41,7 +42,7 @@ export async function createRequestHandler(options = {}) {
       const url = new URL(req.url, 'http://localhost');
       if (!url.pathname.startsWith('/api/')) {
         if (!['GET', 'HEAD'].includes(req.method)) return send(405, { error: 'Método não permitido.' });
-        const names = { '/': 'index.html', '/app.js': 'app.js', '/list-transfer.js': 'list-transfer.js', '/styles.css': 'styles.css', '/sw.js': 'sw.js', '/manifest.webmanifest': 'manifest.webmanifest', '/icon.svg': 'icon.svg', '/icon-180.png': 'icon-180.png', '/icon-192.png': 'icon-192.png', '/icon-512.png': 'icon-512.png' };
+        const names = { '/': 'index.html', '/app.js': 'app.js', '/list-transfer.js': 'list-transfer.js', '/selection-gesture.js': 'selection-gesture.js', '/styles.css': 'styles.css', '/sw.js': 'sw.js', '/manifest.webmanifest': 'manifest.webmanifest', '/icon.svg': 'icon.svg', '/icon-180.png': 'icon-180.png', '/icon-192.png': 'icon-192.png', '/icon-512.png': 'icon-512.png' };
         const name = names[url.pathname];
         if (!name) return send(404, { error: 'Página não encontrada.' });
         const mime = { html: 'text/html', js: 'text/javascript', css: 'text/css', webmanifest: 'application/manifest+json', svg: 'image/svg+xml', png: 'image/png' };
@@ -190,6 +191,7 @@ export async function createRequestHandler(options = {}) {
       }
 
       if (url.pathname === '/api/data' && req.method === 'GET') return send(200, { entries: state.entries.filter(e => e.userId === user.id), offers: state.offers.filter(o => o.userId === user.id), folders: (state.folders || []).filter(f => f.userId === user.id) });
+      if (url.pathname === '/api/entries/bulk' && req.method === 'POST') return send(200, await bulkEntries(store, user.id, body));
       if (url.pathname === '/api/entries' && req.method === 'POST') {
         const name = str(body.name), game = str(body.game, 40), list = body.list;
         if (!name || !['Magic', 'Pokémon', 'Yu-Gi-Oh!', 'Outros'].includes(game) || !['buy', 'wish', 'collection'].includes(list) || !positive(body.quantity)) fail(400, 'Confira nome, jogo, lista e quantidade.');

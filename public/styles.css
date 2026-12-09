@@ -1602,3 +1602,22 @@ html,dialog{scrollbar-gutter:stable}
  .import-card { grid-template-columns:30px minmax(0,1fr); }
  .import-card > small { grid-column:2; }
 }
+
+.selection-toggle{white-space:nowrap;min-height:44px}
+[data-entry-id]{position:relative;-webkit-touch-callout:none;touch-action:pan-y}
+.selection-mode [data-entry-id]{cursor:pointer;user-select:none}
+.selection-mode .card-row{padding-left:50px}
+.selection-mode .event-card{padding-top:46px}
+[data-entry-id].is-selected{background:#d9f87a0d;box-shadow:inset 0 0 0 2px var(--lime);border-radius:8px}
+.card-check{position:absolute;left:12px;top:12px;width:32px;height:32px;margin:0;display:grid;place-items:center;z-index:2}
+.card-check input{position:absolute;inset:0;width:32px;height:32px;margin:0;opacity:0;cursor:pointer}
+.card-check span{display:grid;place-items:center;width:25px;height:25px;border:1px solid #798966;border-radius:50%;color:transparent;background:#162019}
+.card-check input:checked+span{background:var(--lime);border-color:var(--lime);color:#162019}
+.card-check input:focus-visible+span{outline:2px solid white;outline-offset:4px}
+.selection-toolbar{position:fixed;bottom:24px;left:calc(50% + 110px);transform:translateX(-50%);display:flex;align-items:center;justify-content:center;gap:12px;padding:12px 16px;background:#1a251bef;border:1px solid #728b3d;border-radius:16px;box-shadow:0 12px 50px #0009;z-index:20;max-width:calc(100vw - 280px);backdrop-filter:blur(12px)}
+.selection-toolbar>span{white-space:nowrap;font-size:13px}.selection-toolbar b{color:var(--lime)}
+.selection-toolbar button{min-height:44px;white-space:nowrap}
+.selection-toolbar #selection-exit{font-size:24px;padding:4px 10px}
+@media(max-width:800px){.selection-toolbar{left:50%;bottom:calc(82px + env(safe-area-inset-bottom));width:calc(100% - 24px);max-width:calc(100% - 24px);flex-wrap:wrap;gap:8px;padding:10px}.selection-toolbar>span{flex:1}.selection-toolbar #select-all{font-size:12px}.selection-toolbar #selection-exit{order:0}.selection-toolbar #selection-actions,.selection-toolbar #selection-export{order:1;flex:1}.filters{flex-wrap:wrap}.selection-toggle{font-size:13px}}
+
+@media(max-width:800px){.filters .search{flex-basis:100%;order:2}.filters #sort{flex:1}.selection-toggle{flex:1}.cards.selection-mode{padding-bottom:180px}}
