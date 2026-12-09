@@ -1,3 +1,4 @@
+import { createCardSearch } from './card-search.js';
 import { previewImport, saveImport } from './import-routes.js';
 import http from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -22,29 +23,7 @@ function validateBanner(value) {
   if (url.protocol !== 'https:' || url.hostname !== 'cards.scryfall.io' || url.username || url.password || url.port) fail(400, 'Escolha uma imagem do catálogo Scryfall.');
   return { name: value.name.trim(), image: url.href, catalogId: str(value.catalogId, 50) };
 }
-const cache = new Map();
-let lastLookup = 0;
-let lookupQueue = Promise.resolve();
-async function searchCards(query) {
-  const saved = cache.get(query);
-  if (saved && Date.now() - saved.at < 86400000) return saved.cards;
-  const lookup = lookupQueue.then(async () => {
-    await new Promise(resolve => setTimeout(resolve, Math.max(0, 150 - (Date.now() - lastLookup))));
-    lastLookup = Date.now();
-    const response = await fetch(`https://api.scryfall.com/cards/search?q=${encodeURIComponent(query)}&unique=prints&order=name`, {
-      headers: { 'User-Agent': 'GrimorioTCG/0.1 (personal collection organizer)', Accept: 'application/json' }, signal: AbortSignal.timeout(12000)
-    });
-    if (response.status === 404) return [];
-    if (!response.ok) fail(502, 'O catálogo está indisponível. Tente novamente mais tarde ou adicione manualmente.');
-    const data = await response.json();
-    const cards = data.data.slice(0, 24).map(c => ({ catalogId: c.id, bannerImage: c.image_uris?.art_crop || c.card_faces?.[0]?.image_uris?.art_crop || '', name: c.printed_name || c.name, game: 'Magic', set: `${c.set_name} · ${c.collector_number}`, language: c.lang, image: c.image_uris?.normal || c.card_faces?.[0]?.image_uris?.normal || '', reference: { usd: c.prices.usd, eur: c.prices.eur, source: 'Scryfall', url: c.scryfall_uri, checkedAt: new Date().toISOString() } }));
-    if (cache.size > 200) cache.delete(cache.keys().next().value);
-    cache.set(query, { at: Date.now(), cards });
-    return cards;
-  });
-  lookupQueue = lookup.catch(() => {});
-  return lookup;
-}
+const searchCards = createCardSearch();
 
 export async function createRequestHandler(options = {}) {
   const hosted = options.hosted ?? Boolean(process.env.VERCEL);
