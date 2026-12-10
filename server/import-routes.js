@@ -1,3 +1,4 @@
+import { applyResolutions } from './import-catalog.js';
 import { randomUUID } from 'node:crypto';
 import { parseList } from '../public/list-transfer.js';
 
@@ -14,6 +15,7 @@ export async function saveImport(store, userId, body) {
   if (parsed.errors.length && body.skipInvalid !== true) fail(400, 'Corrija as linhas inválidas ou autorize importar somente as válidas.');
   if (typeof body.batchId !== 'string' || !/^[a-f\d-]{36}$/i.test(body.batchId)) fail(400, 'Identificador da importação inválido. Atualize a prévia.');
   if (!['separate', 'merge'].includes(body.mode)) fail(400, 'Escolha como tratar cartas existentes.');
+  applyResolutions(parsed, body.resolvedCards);
   return store.mutate(db => {
     db.importBatches ||= [];
     if (db.importBatches.some(batch => batch.userId === userId && batch.id === body.batchId)) return { imported: 0, duplicate: true };

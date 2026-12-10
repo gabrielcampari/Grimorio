@@ -21,7 +21,7 @@ function fields(row) {
   let image = '';
   try { const u = new URL(row.image); if (u.protocol === 'https:' && u.hostname === 'cards.scryfall.io' && !u.username && !u.password && !u.port) image = u.href; } catch {}
   const game = ['Magic', 'Pokémon', 'Yu-Gi-Oh!', 'Outros'].includes(row.game) ? row.game : 'Magic';
-  return { name, quantity, set, setCode, setName, collectorNumber, finish: finish(row.finish ?? row.foil), language: language(row.language), condition: condition(row.condition), category: clean(row.category), colorTags, game, catalogId, image, notes: clean(row.notes, 500), priority: ['high', 'normal', 'low'].includes(row.priority) ? row.priority : 'normal', target: Number.isFinite(row.target) && row.target >= 0 && row.target <= 1000000 ? row.target : null };
+  return { ...(row.referencePrinting === true ? { referencePrinting: true } : {}), name, quantity, set, setCode, setName, collectorNumber, finish: finish(row.finish ?? row.foil), language: language(row.language), condition: condition(row.condition), category: clean(row.category), colorTags, game, catalogId, image, notes: clean(row.notes, 500), priority: ['high', 'normal', 'low'].includes(row.priority) ? row.priority : 'normal', target: Number.isFinite(row.target) && row.target >= 0 && row.target <= 1000000 ? row.target : null };
 }
 // CSV/TSV reader: escaped quotes, quoted delimiters and multiline cells.
 function csvRows(text, delimiter) {

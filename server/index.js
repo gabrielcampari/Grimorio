@@ -1,3 +1,4 @@
+import { createImportResolver, applyResolutions } from './import-catalog.js';
 import { bulkEntries } from './bulk.js';
 import { createCardSearch } from './card-search.js';
 import { previewImport, saveImport } from './import-routes.js';
@@ -25,6 +26,7 @@ function validateBanner(value) {
   return { name: value.name.trim(), image: url.href, catalogId: str(value.catalogId, 50) };
 }
 const searchCards = createCardSearch();
+const importResolver = createImportResolver();
 
 export async function createRequestHandler(options = {}) {
   const hosted = options.hosted ?? Boolean(process.env.VERCEL);
@@ -119,6 +121,25 @@ export async function createRequestHandler(options = {}) {
       if (url.pathname === '/api/logout' && req.method === 'POST') {
         await store.mutate(db => { db.sessions = db.sessions.filter(s => s.token !== hash(token)); });
         cookie('', 0); return send(200, { ok: true });
+      }
+      if (url.pathname === '/api/import/resolve' && req.method === 'POST') return send(200, { cards: await (options.importResolver || importResolver)(body.cards) });
+      if (url.pathname === '/api/entries/resolve' && req.method === 'POST') {
+        if (!Array.isArray(body.ids) || !body.ids.length || body.ids.length > 8 || body.ids.some(id => typeof id !== 'string')) fail(400, 'Selecione de 1 a 8 cartas por lote.');
+        const originals = [...new Set(body.ids)].map(id => state.entries.find(e => e.id === id && e.userId === user.id));
+        if (originals.some(e => !e)) fail(404, 'Carta não encontrada.');
+        const resolved = await (options.importResolver || importResolver)(originals.map((e, i) => ({ ...e, line: i + 1 })));
+        let updated = 0;
+        await store.mutate(db => {
+          for (let i = 0; i < originals.length; i++) {
+            const original = originals[i], current = db.entries.find(e => e.id === original.id && e.userId === user.id);
+            if (!current || ['name', 'set', 'setCode', 'setName', 'collectorNumber', 'language', 'finish', 'image'].some(key => current[key] !== original[key])) continue;
+            if (!resolved[i]?.catalogId || !resolved[i]?.image || resolved[i].catalogStatus === 'kept') continue;
+            const card = applyResolutions({ cards: [{ ...original, line: i + 1 }] }, [{ ...resolved[i], name: original.name, quantity: original.quantity, line: i + 1 }]).cards[0];
+            for (const key of ['image', 'catalogId', 'set', 'setCode', 'setName', 'collectorNumber', 'language', 'referencePrinting']) current[key] = card[key];
+            updated++;
+          }
+        });
+        return send(200, { updated, unresolved: resolved.filter(c => ['unresolved', 'unavailable', 'unsupported'].includes(c.catalogStatus)).map(c => ({ name: c.name, message: c.catalogMessage })) });
       }
       if (url.pathname === '/api/import/preview' && req.method === 'POST') return send(200, previewImport(body));
       if (url.pathname === '/api/import' && req.method === 'POST') return send(201, await saveImport(store, user.id, body));

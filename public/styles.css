@@ -1621,3 +1621,5 @@ html,dialog{scrollbar-gutter:stable}
 @media(max-width:800px){.selection-toolbar{left:50%;bottom:calc(82px + env(safe-area-inset-bottom));width:calc(100% - 24px);max-width:calc(100% - 24px);flex-wrap:wrap;gap:8px;padding:10px}.selection-toolbar>span{flex:1}.selection-toolbar #select-all{font-size:12px}.selection-toolbar #selection-exit{order:0}.selection-toolbar #selection-actions,.selection-toolbar #selection-export{order:1;flex:1}.filters{flex-wrap:wrap}.selection-toggle{font-size:13px}}
 
 @media(max-width:800px){.filters .search{flex-basis:100%;order:2}.filters #sort{flex:1}.selection-toggle{flex:1}.cards.selection-mode{padding-bottom:180px}}
+
+.import-art{width:44px;height:62px;object-fit:contain;float:left;margin:0 10px 5px 0;border-radius:4px}.catalog-resolution{color:var(--lime)!important}.import-card>div{min-width:0}
